@@ -184,7 +184,9 @@ class UpdateService {
     if (Platform.isIOS) {
       return false;
     }
-    return !isIndependentFlavor() && !isFDroidFlavor();
+    return !_packageInfo.packageName.startsWith("io.ente.photos.plus") &&
+        !isIndependentFlavor() &&
+        !isFDroidFlavor();
   }
 }
 

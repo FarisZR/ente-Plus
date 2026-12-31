@@ -24,6 +24,7 @@ import "package:photos/models/selected_files.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/settings/local_settings.dart";
 import "package:photos/ui/settings/gallery_settings_screen.dart";
+import "package:photos/ui/settings/hide_shared_items_setting.dart";
 import "package:photos/ui/viewer/gallery/component/group/group_header_widget.dart";
 import "package:photos/ui/viewer/gallery/component/group/type.dart";
 import "package:photos/ui/viewer/gallery/gallery.dart";
@@ -223,7 +224,10 @@ void main() {
     );
     await tester.tap(find.text("Open"));
     await tester.pumpAndSettle();
-    final toggle = find.byType(ToggleSwitchComponent);
+    final toggle = find.descendant(
+      of: find.byType(HideSharedItemsSetting),
+      matching: find.byType(ToggleSwitchComponent),
+    );
     await tester.ensureVisible(toggle);
     await tester.pumpAndSettle();
     expect(tester.getRect(toggle).bottom, lessThanOrEqualTo(336));

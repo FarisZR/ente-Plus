@@ -12,10 +12,12 @@ class SectionHeader extends StatelessWidget {
   final SectionType sectionType;
   final bool hasMore;
   final bool showSearch;
+  final VoidCallback? onTap;
   const SectionHeader(
     this.sectionType, {
     required this.hasMore,
     this.showSearch = false,
+    this.onTap,
     super.key,
   });
 
@@ -27,11 +29,13 @@ class SectionHeader extends StatelessWidget {
         horizontal: searchTabSectionHorizontalPadding,
       ),
       child: GestureDetector(
-        onTap: () {
-          if (hasMore) {
-            routeToPage(context, _sectionAllPage());
-          }
-        },
+        onTap:
+            onTap ??
+            () {
+              if (hasMore) {
+                routeToPage(context, _sectionAllPage());
+              }
+            },
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 38),
           child: Row(

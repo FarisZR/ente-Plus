@@ -211,7 +211,7 @@ class _CollectionListPageState extends State<CollectionListPage> {
       ),
       EntePopupMenuOption(
         value: _CollectionListMenuAction.newest,
-        label: strings.newest,
+        label: strings.newestPhoto,
         isActive: currentSortKey == AlbumSortKey.newestPhoto,
         activeTrailingWidget: activeTrailingWidget,
       ),

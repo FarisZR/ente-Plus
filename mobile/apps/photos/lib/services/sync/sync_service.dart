@@ -244,6 +244,14 @@ class SyncService {
     }, UserCancelledUploadError());
   }
 
+  void onRawPhotoBackupPaused() {
+    final manualIDs = _remoteSyncService.manualUploadIDs;
+    _uploader.removeFromQueueWhere(
+      (file) => _remoteSyncService.shouldSkipRawUpload(file, manualIDs),
+      UserCancelledUploadError(),
+    );
+  }
+
   Future<bool> _doSync() async {
     _logger.info("[SYNC] Starting local sync");
     await _localSyncService.sync();

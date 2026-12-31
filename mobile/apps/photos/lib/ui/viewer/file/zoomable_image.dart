@@ -88,6 +88,7 @@ class _ZoomableImageState extends State<ZoomableImage> {
   Timer? _pinchTimer;
   double _pinchAnchorScale = 1;
   bool _loadedSmallThumbnail = false;
+  ThumbnailRequest? _pendingThumbnail;
   bool _loadingLargeThumbnail = false;
   bool _loadedLargeThumbnail = false;
   bool _loadingFinalImage = false;
@@ -167,9 +168,8 @@ class _ZoomableImageState extends State<ZoomableImage> {
           if (!mounted || _loadedFinalImage) return;
           _finalImageDecryptionFailed = false;
           if (!_loadedSmallThumbnail && _photo.isRemoteOnlyFile) {
-            // Thumbnail requests are deduplicated. Evict the failed request
-            // before retrying.
-            removePendingGetThumbnailRequestIfAny(_photo);
+            _pendingThumbnail?.release();
+            _pendingThumbnail = null;
           }
           if (_loadingFinalImage) {
             _pendingFinalImageRetry = true;
@@ -260,6 +260,8 @@ class _ZoomableImageState extends State<ZoomableImage> {
       isAttached: false,
     );
     _imageFrameReady.dispose();
+    _pendingThumbnail?.release();
+    _pendingThumbnail = null;
     _pinchTimer?.cancel();
     _imageZoomController
       ..removeListener(_onZoomChanged)
@@ -362,6 +364,33 @@ class _ZoomableImageState extends State<ZoomableImage> {
     });
   }
 
+  Future<void> _loadRemoteThumbnail() async {
+    final request = requestThumbnailFromServer(_photo);
+    _pendingThumbnail = request;
+    try {
+      final data = await request.future;
+      if (!mounted || request != _pendingThumbnail || _loadedFinalImage) return;
+      final imageProvider = MemoryImage(data);
+      await precacheImage(imageProvider, context);
+      if (!mounted || request != _pendingThumbnail || _loadedFinalImage) return;
+      setState(() {
+        _imageProvider = imageProvider;
+        _loadedSmallThumbnail = true;
+      });
+      _notifyReadyOnce();
+    } catch (e, s) {
+      if (request == _pendingThumbnail) {
+        _logger.warning(
+          "Failed to fetch thumbnail from server for ${_photo.tag}",
+          e,
+          s,
+        );
+      }
+    } finally {
+      if (request == _pendingThumbnail) _pendingThumbnail = null;
+    }
+  }
+
   void _loadNetworkImage() {
     if (!_loadedSmallThumbnail && !_loadedFinalImage) {
       final cachedThumbnail = ThumbnailInMemoryLruCache.get(_photo);
@@ -369,36 +398,8 @@ class _ZoomableImageState extends State<ZoomableImage> {
         _imageProvider = Image.memory(cachedThumbnail).image;
         _loadedSmallThumbnail = true;
         _notifyReadyOnce();
-      } else {
-        getThumbnailFromServer(_photo)
-            .then((file) {
-              final imageProvider = Image.memory(file).image;
-              if (mounted) {
-                precacheImage(imageProvider, context)
-                    .then((value) {
-                      if (mounted && !_loadedFinalImage) {
-                        setState(() {
-                          _imageProvider = imageProvider;
-                          _loadedSmallThumbnail = true;
-                        });
-                        _notifyReadyOnce();
-                      }
-                    })
-                    .catchError((e) {
-                      _logger.severe(
-                        "Could not load image " + _photo.toString(),
-                      );
-                      _loadedSmallThumbnail = true;
-                    });
-              }
-            })
-            .catchError((e, s) {
-              _logger.warning(
-                "Failed to fetch thumbnail from server for ${_photo.tag}",
-                e,
-                s,
-              );
-            });
+      } else if (_pendingThumbnail == null) {
+        unawaited(_loadRemoteThumbnail());
       }
     }
     if (!_loadedFinalImage &&

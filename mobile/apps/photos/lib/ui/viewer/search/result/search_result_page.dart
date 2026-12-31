@@ -24,6 +24,7 @@ class SearchResultPage extends StatefulWidget {
   final SearchResult searchResult;
   final bool enableGrouping;
   final String tagPrefix;
+  final List<Widget> Function(SelectedFiles)? actionsBuilder;
 
   static const GalleryType appBarType = GalleryType.searchResults;
   static const GalleryType overlayType = GalleryType.searchResults;
@@ -32,6 +33,7 @@ class SearchResultPage extends StatefulWidget {
     this.searchResult, {
     this.enableGrouping = true,
     this.tagPrefix = "",
+    this.actionsBuilder,
     super.key,
   });
 
@@ -85,6 +87,10 @@ class _SearchResultPageState extends State<SearchResultPage> {
       SearchResultPage.appBarType,
       widget.searchResult.name(),
       _selectedFiles,
+      actionsBuilder: widget.actionsBuilder == null
+          ? null
+          : ({required onCover, foregroundColor}) =>
+                widget.actionsBuilder!(_selectedFiles),
       coverAppBarKey: _coverAppBarKey,
       cover: isLocation ? files.firstOrNull : null,
       coverHeroTag: isLocation ? heroTag : null,

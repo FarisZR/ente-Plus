@@ -12,16 +12,19 @@ import "package:photos/events/tab_changed_event.dart";
 import "package:photos/models/home_tab.dart";
 import "package:photos/models/search/search_result.dart";
 import "package:photos/models/search/search_types.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/search_service.dart";
 import "package:photos/ui/viewer/search_tab/search_tab_preview_limits.dart";
 
 class AllSectionsExamplesData {
   final List<List<SearchResult>> sectionResults;
   final bool hasAnySearchableFiles;
+  final ImmichDirectory? immich;
 
   const AllSectionsExamplesData({
     required this.sectionResults,
     required this.hasAnySearchableFiles,
+    this.immich,
   });
 }
 
@@ -71,6 +74,7 @@ class _AllSectionsExamplesProviderState
   @override
   void initState() {
     super.initState();
+    ImmichPeopleService.instance.addListener(onDataUpdate);
     // Reload the aggregate for events shared by every search section.
     _filesUpdatedEvent = Bus.instance.on<FilesUpdatedEvent>().listen((event) {
       onDataUpdate();
@@ -91,6 +95,7 @@ class _AllSectionsExamplesProviderState
           event.source == TabChangedEventSource.mlConsent;
       if (entersSearch && event.selectedIndex == searchTabIndex) {
         isOnSearchTab = true;
+        unawaited(ImmichPeopleService.instance.sync());
         _cancelInitialLoadTimer();
         if (hasPendingUpdate || !_firstLoadInProgressOrComplete) {
           hasPendingUpdate = false;
@@ -127,12 +132,24 @@ class _AllSectionsExamplesProviderState
       setState(() {
         _logger.info("'_debounceTimer: reloading all sections in search tab");
         final allSectionsExamples = <Future<List<SearchResult>>>[];
+        final immich = ImmichPeopleService.instance.read();
         final hasAnySearchableFilesFuture = SearchService.instance
             .hasAnyFilesForSearch();
         for (SectionType sectionType in SectionType.values) {
           // Albums moved to the Albums tab. Contacts and file types render as
           // lazy sections in Search so they do not block the section preload.
-          if (sectionType == SectionType.contacts ||
+          if (sectionType == SectionType.face) {
+            // Do not materialize both face indexes when the worker is present.
+            allSectionsExamples.add(
+              immich.then((people) async {
+                if (people != null) return const <SearchResult>[];
+                return sectionType.getData(
+                  null,
+                  limit: _fetchLimitFor(sectionType),
+                );
+              }),
+            );
+          } else if (sectionType == SectionType.contacts ||
               sectionType == SectionType.album ||
               sectionType == SectionType.fileTypesAndExtension) {
             allSectionsExamples.add(Future.value([]));
@@ -152,6 +169,7 @@ class _AllSectionsExamplesProviderState
             return AllSectionsExamplesData(
               sectionResults: sectionResults,
               hasAnySearchableFiles: hasAnySearchableFiles,
+              immich: await immich,
             );
           }();
         } catch (e) {
@@ -177,6 +195,7 @@ class _AllSectionsExamplesProviderState
 
   @override
   void dispose() {
+    ImmichPeopleService.instance.removeListener(onDataUpdate);
     _onPeopleChangedEvent.cancel();
     _filesUpdatedEvent.cancel();
     _peopleSortChangedEvent.cancel();

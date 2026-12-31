@@ -1,0 +1,1 @@
+- Gallery thumbnails load sooner and stay visible more consistently while scrolling.

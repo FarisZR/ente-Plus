@@ -87,7 +87,7 @@ class _GalleryFileWidgetState extends State<GalleryFileWidget> {
   late final _heroThumbnailKey = GlobalKey();
   int? _currentPointerId;
   bool _isPointerInside = false;
-  late final StreamSubscription<FileUploadedEvent> _fileUploadedSubscription;
+  StreamSubscription<FileUploadedEvent>? _fileUploadedSubscription;
   GalleryThumbnailSnapshots? _snapshots;
 
   @override
@@ -108,6 +108,10 @@ class _GalleryFileWidgetState extends State<GalleryFileWidget> {
       _snapshots?.unregister(oldWidget.file, context);
       _snapshots?.register(widget.file, context);
     }
+    if (widget.file != oldWidget.file) {
+      _fileUploadedSubscription?.cancel();
+      _watchUploads();
+    }
   }
 
   @override
@@ -116,6 +120,13 @@ class _GalleryFileWidgetState extends State<GalleryFileWidget> {
     _isFileSelected =
         widget.selectedFiles?.isFileSelected(widget.file) ?? false;
     widget.selectedFiles?.addListener(_selectedFilesListener);
+    _watchUploads();
+  }
+
+  void _watchUploads() {
+    // A remote-only tile cannot be uploaded from this device. Avoid a bus
+    // subscription per tile, especially while scrolling through a backup.
+    if (widget.file.isRemoteOnlyFile || widget.file.generatedID == null) return;
     _fileUploadedSubscription = Bus.instance.on<FileUploadedEvent>().listen((
       event,
     ) {
@@ -130,7 +141,7 @@ class _GalleryFileWidgetState extends State<GalleryFileWidget> {
   @override
   void dispose() {
     _snapshots?.unregister(widget.file, context);
-    _fileUploadedSubscription.cancel();
+    _fileUploadedSubscription?.cancel();
     widget.selectedFiles?.removeListener(_selectedFilesListener);
     super.dispose();
   }
@@ -254,9 +265,10 @@ class _GalleryFileWidgetState extends State<GalleryFileWidget> {
                 ),
               ],
             )
-          : ClipRRect(
+          // A rectangular gallery tile only needs a scissor clip. Anti-aliased
+          // round clips on every image are costly on Android's raster thread.
+          : ClipRect(
               key: ValueKey(heroTag),
-              borderRadius: borderRadius,
               child: Hero(
                 tag: heroTag,
                 placeholderBuilder: isPhoto

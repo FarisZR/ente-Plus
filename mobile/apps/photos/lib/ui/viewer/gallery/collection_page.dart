@@ -157,6 +157,7 @@ class _CollectionPageState extends State<CollectionPage> {
       coverAppBarKey: _coverAppBarKey,
     );
     final gallery = Gallery(
+      respectRawPreference: true,
       appBar: appBar,
       asyncLoader: (creationStartTime, creationEndTime, {limit, asc}) async {
         final generation = ++_galleryLoadGeneration;

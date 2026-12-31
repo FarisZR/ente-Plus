@@ -15,6 +15,7 @@ import 'package:photos/db/device_files_db.dart';
 import 'package:photos/db/files_db.dart';
 import "package:photos/db/ml/db.dart";
 import "package:photos/db/offline_files_db.dart";
+import "package:photos/events/files_updated_event.dart";
 import 'package:photos/events/local_photos_updated_event.dart';
 import "package:photos/extensions/user_extension.dart";
 import "package:photos/models/api/collection/user.dart";
@@ -51,6 +52,7 @@ import "package:photos/services/contacts/contact_identity_resolver.dart";
 import "package:photos/services/contacts/direct_contact_users.dart";
 import "package:photos/services/date_parse_service.dart";
 import "package:photos/services/filter/db_filters.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/location_service.dart";
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import 'package:photos/services/machine_learning/semantic_search/semantic_search_service.dart';
@@ -60,6 +62,7 @@ import "package:photos/src/rust/api/calendar_api.dart";
 import "package:photos/states/location_screen_state.dart";
 import "package:photos/ui/viewer/location/location_screen.dart";
 import "package:photos/ui/viewer/people/cluster_page.dart";
+import "package:photos/ui/viewer/people/immich/immich_person_page.dart";
 import "package:photos/ui/viewer/people/people_page.dart";
 import "package:photos/ui/viewer/people/person_face_widget.dart";
 import "package:photos/ui/viewer/search/result/magic_result_screen.dart";
@@ -90,12 +93,16 @@ class SearchService {
     _localPhotosUpdatedSubscription = Bus.instance
         .on<LocalPhotosUpdatedEvent>()
         .listen((event) {
-          // Invalidate only; reload on demand.
-          invalidateFileCaches();
+          // New uploads are not indexed yet. Don't rebuild open People
+          // galleries on every item of a backup. Hides and removals must
+          // invalidate visible matches immediately.
+          invalidateFileCaches(
+            refreshPeople: event.type != EventType.addedOrUpdated,
+          );
         });
   }
 
-  void invalidateFileCaches() {
+  void invalidateFileCaches({bool refreshPeople = true}) {
     _cachedFilesFuture = null;
     _cachedFilesForSearch = null;
     _cachedFilesForHierarchicalSearch = null;
@@ -103,6 +110,7 @@ class SearchService {
     _cachedFilesForOfflineGallery = null;
     _cachedHiddenFilesFuture = null;
     _cachedFilesByUploadedID = null;
+    ImmichPeopleService.instance.invalidateFiles(refreshViews: refreshPeople);
   }
 
   Set<int> ignoreCollections() {
@@ -347,7 +355,7 @@ class SearchService {
     return FilesDB.instance.hasAnyFile();
   }
 
-  Future<Map<int, EnteFile>> _getFilesByUploadedID() {
+  Future<Map<int, EnteFile>> getFilesByUploadedID() {
     return _cachedFilesByUploadedID ??= getAllFilesForSearch().then((files) {
       final filesByUploadedID = <int, EnteFile>{};
       for (final file in files) {
@@ -1264,7 +1272,7 @@ class SearchService {
     bool includeManualAssigned = true,
     bool sortOnTime = true,
   }) async {
-    final uploadedIdToFile = await _getFilesByUploadedID();
+    final uploadedIdToFile = await getFilesByUploadedID();
     final Map<int, Set<String>> fileIdToClusterID = await mlDataDB
         .getFileIdToClusterIDSet(personID);
     final files = <EnteFile>[];
@@ -1310,8 +1318,23 @@ class SearchService {
     bool showIgnoredOnly = false,
     bool includeEmptyPersons = false,
     String coverHeroTagPrefix = "people_search",
+    String? peopleQuery,
   }) async {
     try {
+      // Only global name search should switch providers. Person pickers and
+      // native contacts rely on Ente's own person IDs and cluster IDs.
+      if (peopleQuery != null) {
+        final directory = await ImmichPeopleService.instance.read();
+        if (directory != null) {
+          final query = peopleQuery.trim().toLowerCase();
+          return [
+            for (final person in directory.people.visible)
+              if (person.name.isNotEmpty &&
+                  person.name.toLowerCase().contains(query))
+                ImmichSearchResult(directory, person, person.name),
+          ];
+        }
+      }
       if (isLocalGalleryMode) {
         final effectiveMinClusterSize = minClusterSize > 1 ? 1 : minClusterSize;
         if (showIgnoredOnly) {
@@ -1416,7 +1439,7 @@ class SearchService {
       final Map<String, List<EnteFile>> clusterIdToFiles = {};
       final Map<String, List<EnteFile>> personIdToFiles = {};
       final Map<String, Set<int>> personIdToFileIds = {};
-      final uploadedIdToFile = await _getFilesByUploadedID();
+      final uploadedIdToFile = await getFilesByUploadedID();
 
       for (final entry in fileIdToClusterID.entries) {
         final file = uploadedIdToFile[entry.key];

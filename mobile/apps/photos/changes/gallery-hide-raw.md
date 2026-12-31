@@ -1,0 +1,1 @@
+- Turn on “Hide RAW photos in gallery and albums” in Gallery settings to keep RAW files out of view. This leaves your backup settings unchanged.

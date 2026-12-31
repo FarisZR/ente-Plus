@@ -7,6 +7,7 @@ import "package:dio/dio.dart";
 import 'package:ente_frb/accounts.dart' show AccountsError_Network;
 import "package:ente_pure_utils/ente_pure_utils.dart";
 import 'package:flutter/foundation.dart';
+import "package:flutter/services.dart" show appFlavor;
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
@@ -148,8 +149,8 @@ class SuperLogging {
     _preferences = await SharedPreferences.getInstance();
 
     appVersion ??= await getAppVersion();
-    final isFDroidClient = await isFDroidBuild();
-    if (isFDroidClient) {
+    final disableCrashReporting = await isFDroidBuild() || appFlavor == "plus";
+    if (disableCrashReporting) {
       appConfig.sentryDsn = null;
       appConfig.tunnel = null;
     }
@@ -158,7 +159,7 @@ class SuperLogging {
     sentryIsEnabled =
         enable &&
         appConfig.sentryDsn != null &&
-        !isFDroidClient &&
+        !disableCrashReporting &&
         shouldReportCrashes();
     fileIsEnabled = enable && appConfig.logDirPath != null;
 
@@ -176,7 +177,7 @@ class SuperLogging {
       _isRootLogListenerRegistered = true;
     }
 
-    if (isFDroidClient) {
+    if (disableCrashReporting) {
       assert(
         sentryIsEnabled == false,
         "sentry dsn should be disabled for "

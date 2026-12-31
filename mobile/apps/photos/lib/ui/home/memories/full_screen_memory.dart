@@ -101,8 +101,7 @@ class _FullScreenMemoryDataUpdaterState
     extends State<FullScreenMemoryDataUpdater> {
   late ValueNotifier<int> indexNotifier;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySubscription;
-  final _ownedThumbnailRefs = <int, ({EnteFile file, Object token})>{};
-  final _pendingThumbnailRefIDs = <int>{};
+  final _ownedThumbnailRefs = <int, ThumbnailRequest>{};
   final _videoPrefetcher = MemoryVideoPrefetcher();
   // Seeded from checkConnectivity() before the listener attaches, so a real
   // offline→online recovery (fire retry) is distinguishable from a WiFi↔
@@ -217,47 +216,22 @@ class _FullScreenMemoryDataUpdaterState
       return;
     }
     if (_ownedThumbnailRefs.containsKey(uploadedFileID) ||
-        _pendingThumbnailRefIDs.contains(uploadedFileID) ||
         ThumbnailInMemoryLruCache.get(file) != null) {
       return;
     }
-    _pendingThumbnailRefIDs.add(uploadedFileID);
-    unawaited(_preloadRemoteThumbnailOwned(file, uploadedFileID));
-  }
-
-  Future<void> _preloadRemoteThumbnailOwned(
-    EnteFile file,
-    int uploadedFileID,
-  ) async {
-    try {
-      final request = await preloadThumbnailWithPendingRequestRef(file);
-      if (!request.acquiredPendingRequestRef) {
-        return;
+    final request = requestThumbnailFromServer(file);
+    _ownedThumbnailRefs[uploadedFileID] = request;
+    // Best-effort warmup, visible widgets handle failures and retries.
+    request.future.whenComplete(() {
+      if (identical(_ownedThumbnailRefs[uploadedFileID], request)) {
+        _ownedThumbnailRefs.remove(uploadedFileID);
       }
-      if (!mounted) {
-        removePendingGetThumbnailRequestIfAny(file);
-        return;
-      }
-      final token = Object();
-      _ownedThumbnailRefs[uploadedFileID] = (file: file, token: token);
-      unawaited(
-        request.pendingRequest.whenComplete(() {
-          final ref = _ownedThumbnailRefs[uploadedFileID];
-          if (ref?.token == token) {
-            _ownedThumbnailRefs.remove(uploadedFileID);
-          }
-        }),
-      );
-    } catch (_) {
-      // Best-effort warmup; visible widgets perform their own load/error path.
-    } finally {
-      _pendingThumbnailRefIDs.remove(uploadedFileID);
-    }
+    }).ignore();
   }
 
   void _releaseOwnedThumbnailRefs() {
-    for (final ref in _ownedThumbnailRefs.values) {
-      removePendingGetThumbnailRequestIfAny(ref.file);
+    for (final request in _ownedThumbnailRefs.values) {
+      request.release();
     }
     _ownedThumbnailRefs.clear();
   }

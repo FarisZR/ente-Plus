@@ -77,6 +77,7 @@ class LocalSettings {
   static const kGalleryLayoutType = "gallery_layout_type";
   static const kPhotoGridSize = "photo_grid_size";
   static const _kisMLLocalIndexingEnabled = "ls.ml_local_indexing";
+  static const _kPauseNativeFaces = "ls.immich.pause_native_faces";
   static const _kLocalGalleryMLLocalIndexingEnabled =
       "ls.offline_ml_local_indexing";
   static const kRateUsShownCount = "rate_us_shown_count";
@@ -219,7 +220,11 @@ class LocalSettings {
   }
 
   AlbumSortKey albumSortKey() {
-    return AlbumSortKey.values[_prefs.getInt(kCollectionSortPref) ?? 0];
+    final index = _prefs.getInt(kCollectionSortPref);
+    if (index == null || index < 0 || index >= AlbumSortKey.values.length) {
+      return AlbumSortKey.newestPhoto;
+    }
+    return AlbumSortKey.values[index];
   }
 
   Future<bool> setAlbumSortKey(AlbumSortKey key) {
@@ -236,8 +241,14 @@ class LocalSettings {
   }
 
   AlbumSortDirection albumSortDirection() {
-    return AlbumSortDirection.values[_prefs.getInt(kCollectionSortDirection) ??
-        1];
+    final index = _prefs.getInt(kCollectionSortDirection);
+    if (index == null ||
+        index < 0 ||
+        index >= AlbumSortDirection.values.length) {
+      // Date comparators put the most recent date first in their primary order.
+      return AlbumSortDirection.ascending;
+    }
+    return AlbumSortDirection.values[index];
   }
 
   Future<bool> setAlbumSortDirection(AlbumSortDirection direction) {
@@ -464,6 +475,12 @@ class LocalSettings {
     return value;
   }
 
+  bool get pauseNativeFaces => _prefs.getBool(_kPauseNativeFaces) ?? false;
+
+  Future<void> setPauseNativeFaces(bool value) async {
+    await _prefs.setBool(_kPauseNativeFaces, value);
+  }
+
   Future<bool> toggleLocalMLIndexing() async {
     final nextValue =
         !(_prefs.getBool(_mlLocalIndexingKey) ??
@@ -585,6 +602,11 @@ class LocalSettings {
   Future<void> setHideSharedItemsFromHomeGallery(bool value) async {
     await _prefs.setBool(_hideSharedItemsFromHomeGalleryTag, value);
   }
+
+  bool get hideRawPhotos => _prefs.getBool('hide_raw_photos') ?? false;
+
+  Future<bool> setHideRawPhotos(bool value) =>
+      _prefs.setBool('hide_raw_photos', value);
 
   bool get hideSharedItemsFromHomeGallery =>
       _prefs.getBool(_hideSharedItemsFromHomeGalleryTag) ?? false;

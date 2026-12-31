@@ -3,6 +3,7 @@ import "package:photos/models/file/file.dart";
 import "package:photos/models/file/file_type.dart";
 import "package:photos/models/file/trash_file.dart";
 import "package:photos/services/collections_service.dart";
+import "package:photos/utils/raw_image.dart";
 
 extension FilePropsExtn on EnteFile {
   bool get isLivePhoto => fileType == FileType.livePhoto;
@@ -15,6 +16,10 @@ extension FilePropsExtn on EnteFile {
       (ownerID == null) || (ownerID == Configuration.instance.getUserID());
 
   bool get isVideo => fileType == FileType.video;
+
+  // A user-edited display name can have a different extension.
+  bool get isRawImage =>
+      fileType == FileType.image && isRawImageName(title ?? "");
 
   bool get hasDims => height > 0 && width > 0;
 

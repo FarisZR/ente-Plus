@@ -80,7 +80,11 @@ class SearchResultWidget extends StatelessWidget {
         ),
         subtitle: FutureBuilder<int>(
           future:
-              resultCount ?? Future.value(searchResult.resultFiles().length),
+              resultCount ??
+              Future.value(switch (searchResult) {
+                final GenericSearchResult result => result.fileCount(),
+                _ => searchResult.resultFiles().length,
+              }),
           builder: (context, snapshot) {
             final label = showTypeLabel
                 ? _resultTypeLabel(context, searchResult.type())

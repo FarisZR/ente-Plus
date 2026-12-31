@@ -11,6 +11,7 @@ import 'package:photos/events/files_updated_event.dart';
 import 'package:photos/events/force_reload_home_gallery_event.dart';
 import "package:photos/events/hide_shared_items_from_home_gallery_event.dart";
 import 'package:photos/events/local_photos_updated_event.dart';
+import 'package:photos/models/file/extensions/file_props.dart';
 import 'package:photos/models/file/file.dart';
 import 'package:photos/models/file_load_result.dart';
 import 'package:photos/models/gallery_type.dart';
@@ -95,6 +96,11 @@ class _HomeGalleryWidgetState extends State<HomeGalleryWidget> {
               .where((file) => file.creationTime! >= onlyNewSince)
               .toList(growable: false);
         }
+        if (!backupSettings.shouldBackupRawPhotos()) {
+          candidates = candidates
+              .where((file) => !file.isRawImage)
+              .toList(growable: false);
+        }
         final localIDs = candidates.map((file) => file.localID!).toSet();
         final selectedLocalIDs = await FilesDB.instance
             .getLocalIDsInBackupFolders(
@@ -142,6 +148,7 @@ class _HomeGalleryWidgetState extends State<HomeGalleryWidget> {
   Widget build(BuildContext context) {
     final largeBackupSession = SyncService.instance.largeBackupSessionTracker;
     final gallery = Gallery(
+      respectRawPreference: true,
       asyncLoader: (creationStartTime, creationEndTime, {limit, asc}) async {
         final ownerID = Configuration.instance.getUserIDV2();
         final hasSelectedAllForBackup =

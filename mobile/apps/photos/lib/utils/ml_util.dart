@@ -1,3 +1,4 @@
+import "dart:convert";
 import "dart:io" show File, Platform;
 import "dart:math" as math show min;
 import "dart:typed_data" show Uint8List;
@@ -17,6 +18,7 @@ import "package:photos/events/local_photos_updated_event.dart";
 import "package:photos/models/file/extensions/file_props.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/models/file/file_type.dart";
+import "package:photos/models/ml/indexing_coverage.dart";
 import "package:photos/models/ml/ml_typedefs.dart";
 import "package:photos/models/ml/ml_versions.dart";
 import "package:photos/module/download/file.dart";
@@ -24,6 +26,7 @@ import "package:photos/module/download/thumbnail.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/collections_service.dart";
 import "package:photos/services/filedata/model/file_data.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/machine_learning/face_ml/face_alignment/alignment_result.dart";
 import "package:photos/services/machine_learning/face_ml/face_detection/detection.dart";
 import "package:photos/services/machine_learning/local_gallery_ml_carry_over.dart";
@@ -43,6 +46,18 @@ final _logger = Logger("MlUtil");
 
 enum MLMode { enteGallery, localGallery }
 
+/// Resolve once per run so a sync cannot change the active models mid-batch.
+Future<bool> useImmichForFaces(
+  MLMode mode, {
+  bool? pauseNativeFaces,
+  ImmichPeopleService? people,
+}) async =>
+    mode == MLMode.enteGallery &&
+    (pauseNativeFaces ??
+        (localSettings.isMLLocalIndexingEnabled &&
+            localSettings.pauseNativeFaces)) &&
+    await (people ?? ImmichPeopleService.instance).hasWorkerIndex();
+
 class IndexStatus {
   final int indexedItems, pendingItems;
   final bool? hasWifiEnabled;
@@ -58,8 +73,10 @@ class FileMLInstruction {
   bool shouldRunClip;
   bool shouldRunPets;
   final bool hydrationOnly;
+  final bool useImmich;
   Uint8List? existingRemoteMLJson;
   bool remoteMLStateKnown = false;
+  bool remoteMLUnreadable = false;
 
   FileMLInstruction({
     required this.file,
@@ -68,7 +85,9 @@ class FileMLInstruction {
     required this.shouldRunFaces,
     required this.shouldRunClip,
     this.shouldRunPets = false,
-  }) : hydrationOnly = false;
+    this.useImmich = false,
+  }) : assert(!useImmich || (mode == MLMode.enteGallery && !shouldRunFaces)),
+       hydrationOnly = false;
 
   FileMLInstruction.hydrationOnly(this.file)
     : mode = MLMode.enteGallery,
@@ -76,7 +95,38 @@ class FileMLInstruction {
       shouldRunFaces = true,
       shouldRunClip = true,
       shouldRunPets = false,
+      useImmich = false,
       hydrationOnly = true;
+
+  /// Ente requires *both* the face and CLIP parts in an encrypted upload.
+  /// Never synthesize a face result or replace an incomplete remote payload
+  /// to make an otherwise valid local result fit the upload format.
+  bool get storeLocally {
+    if (isLocalGallery || useImmich || remoteMLUnreadable) return true;
+    if (shouldRunFaces && shouldRunClip) return false;
+    final bytes = existingRemoteMLJson;
+    if (bytes == null) return true;
+    try {
+      final data = jsonDecode(utf8.decode(bytes));
+      final other = shouldRunFaces ? "clip" : "face";
+      return data is! Map<String, dynamic> || data[other] is! Map;
+    } on FormatException {
+      return true;
+    }
+  }
+
+  /// A file with just device-local CLIP may need its first full upload after
+  /// native faces are re-enabled. Only recompute CLIP when the server confirmed
+  /// that no embedding exists. An unknown or unreadable result is not absence.
+  void prepareForIndexing() {
+    if (!useImmich &&
+        !hydrationOnly &&
+        shouldRunFaces &&
+        remoteMLStateKnown &&
+        existingRemoteMLJson == null) {
+      shouldRunClip = true;
+    }
+  }
 
   bool get pendingML =>
       !hydrationOnly && (shouldRunFaces || shouldRunClip || shouldRunPets);
@@ -122,9 +172,15 @@ Future<IndexStatus> getIndexStatus() async {
         flagService.petEnabled &&
         localSettings.petRecognitionEnabled &&
         (localGallery || localSettings.isMLLocalIndexingEnabled);
-    final Set<int> indexedFileKeys = await mlDataDB.getFullyIndexedFileIds(
-      includePets: petActive,
+    final useImmich = await useImmichForFaces(
+      localGallery ? MLMode.localGallery : MLMode.enteGallery,
     );
+    final indexedFileKeys = useImmich
+        ? IndexingCoverage(
+            clip: await mlDataDB.clipIndexedFileWithVersion(),
+            pets: petActive ? await mlDataDB.petIndexedFileIds() : null,
+          ).completeIDs
+        : await mlDataDB.getFullyIndexedFileIds(includePets: petActive);
     int total = 0;
     int indexed = 0;
     if (localGallery) {
@@ -249,47 +305,39 @@ int _lastFetchTimeForOthersIndexed = 0;
 
 Future<_OnlineMLIndexingCandidates> _getOnlineFilesForMlIndexingCandidates({
   bool forOwnedRemoteHydration = false,
+  required bool useImmich,
 }) async {
   final mlDataDB = MLDataDB.instance;
   final time = DateTime.now();
-  final Map<int, int> faceIndexedFileIDs = await mlDataDB.faceIndexedFileIds();
-  final Map<int, int> clipIndexedFileIDs = await mlDataDB
-      .clipIndexedFileWithVersion();
   final bool petEnabled =
       flagService.petEnabled &&
       localSettings.petRecognitionEnabled &&
       localSettings.isMLLocalIndexingEnabled;
-  final Map<int, int> petIndexedFileIDs = petEnabled
-      ? await mlDataDB.petIndexedFileIds()
-      : const {};
-  bool shouldRunFaces(int fileID) =>
-      _shouldRunIndexingWithFileId(fileID, faceIndexedFileIDs, faceMlVersion);
-  bool shouldRunClip(int fileID) =>
-      _shouldRunIndexingWithFileId(fileID, clipIndexedFileIDs, clipMlVersion);
-  bool shouldRunPets(int fileID) =>
-      petEnabled &&
-      _shouldRunIndexingWithFileId(fileID, petIndexedFileIDs, petMlVersion);
-  bool needsIndexing(int fileID) =>
-      shouldRunFaces(fileID) || shouldRunClip(fileID) || shouldRunPets(fileID);
+  final coverage = IndexingCoverage(
+    faces: useImmich ? null : await mlDataDB.faceIndexedFileIds(),
+    clip: await mlDataDB.clipIndexedFileWithVersion(),
+    pets: petEnabled ? await mlDataDB.petIndexedFileIds() : null,
+  );
 
   final Set<int> filesWithFDStatus = await mlDataDB.getFileIDsWithFDData(
     type: DataType.mlData,
   );
-  final Set<int> failedFacesWithRemoteData = localSettings.remoteFetchEnabled
+  final Set<int> failedFacesWithRemoteData =
+      !useImmich && localSettings.remoteFetchEnabled
       ? await _failedFaceAnalysesWithRemoteData(mlDataDB, filesWithFDStatus)
       : const {};
   bool shouldHydrateOnly(int fileID) =>
-      !needsIndexing(fileID) && failedFacesWithRemoteData.contains(fileID);
+      !coverage.pending(fileID) && failedFacesWithRemoteData.contains(fileID);
   final userID = Configuration.instance.getUserID();
   bool isCandidate(UploadedFileRow row) {
     final fileID = row.uploadedFileID;
     if (!forOwnedRemoteHydration) {
-      return needsIndexing(fileID) || shouldHydrateOnly(fileID);
+      return coverage.pending(fileID) || shouldHydrateOnly(fileID);
     }
     return (row.ownerID == null || row.ownerID == userID) &&
         filesWithFDStatus.contains(fileID) &&
-        (shouldRunFaces(fileID) ||
-            shouldRunClip(fileID) ||
+        (coverage.needsFaces(fileID) ||
+            coverage.needsClip(fileID) ||
             shouldHydrateOnly(fileID));
   }
 
@@ -313,9 +361,10 @@ Future<_OnlineMLIndexingCandidates> _getOnlineFilesForMlIndexingCandidates({
           : FileMLInstruction(
               file: file,
               mode: MLMode.enteGallery,
-              shouldRunFaces: shouldRunFaces(file.uploadedFileID!),
-              shouldRunClip: shouldRunClip(file.uploadedFileID!),
-              shouldRunPets: shouldRunPets(file.uploadedFileID!),
+              useImmich: useImmich,
+              shouldRunFaces: coverage.needsFaces(file.uploadedFileID!),
+              shouldRunClip: coverage.needsClip(file.uploadedFileID!),
+              shouldRunPets: coverage.needsPets(file.uploadedFileID!),
             ),
   ];
   final splitResult = sortedBylocalID.splitMatch(
@@ -331,9 +380,13 @@ Future<_OnlineMLIndexingCandidates> _getOnlineFilesForMlIndexingCandidates({
   );
 }
 
-Future<List<FileMLInstruction>> getFilesForMlIndexing() async {
+Future<List<FileMLInstruction>> getFilesForMlIndexing({
+  required bool useImmich,
+}) async {
   _logger.info('getFilesForMlIndexing called');
-  final candidateSplit = await _getOnlineFilesForMlIndexingCandidates();
+  final candidateSplit = await _getOnlineFilesForMlIndexingCandidates(
+    useImmich: useImmich,
+  );
   if (!localSettings.isMLLocalIndexingEnabled) {
     final carryOverCandidates = await getLocalGalleryCarryOverCandidates(
       candidateSplit.unmatched,
@@ -454,6 +507,7 @@ Stream<List<FileMLInstruction>> fetchEmbeddingsAndInstructions(
   int yieldSize, {
   required MLMode mode,
   required String client,
+  required bool useImmich,
   MlRunControl? control,
   Future<void> Function()? afterRemoteBatch,
 }) async* {
@@ -469,7 +523,9 @@ Stream<List<FileMLInstruction>> fetchEmbeddingsAndInstructions(
     return;
   }
   final mlDataDB = MLDataDB.instance;
-  final List<FileMLInstruction> filesToIndex = await getFilesForMlIndexing();
+  final List<FileMLInstruction> filesToIndex = await getFilesForMlIndexing(
+    useImmich: useImmich,
+  );
   final List<List<FileMLInstruction>> chunks = filesToIndex.chunks(
     embeddingFetchLimit,
   );
@@ -491,6 +547,9 @@ Stream<List<FileMLInstruction>> fetchEmbeddingsAndInstructions(
       mlDataDB: mlDataDB,
     );
     if (control?.stopRequested ?? false) return;
+    for (final instruction in hydratedInstructions) {
+      instruction.prepareForIndexing();
+    }
     final pendingInstructions = await carryOverLocalGalleryMLData(
       hydratedInstructions,
       client: client,
@@ -522,6 +581,7 @@ Future<RemoteMLHydrationSummary> hydrateOwnedRemoteMLData({
 }) async {
   final ownedCandidates = (await _getOnlineFilesForMlIndexingCandidates(
     forOwnedRemoteHydration: true,
+    useImmich: await useImmichForFaces(MLMode.enteGallery),
   )).matched;
   if (ownedCandidates.isEmpty) {
     return const RemoteMLHydrationSummary();
@@ -741,6 +801,7 @@ Future<List<FileMLInstruction>> hydrateRemoteMLDataForInstructions(
         pendingIndex.remove(file.fileId);
       case rust_db.Hydration_Unreadable(:final message):
         unreadable++;
+        instruction.remoteMLUnreadable = true;
         _logger.warning(
           "Ignoring unreadable ML data for file id ${file.fileId}: $message",
         );

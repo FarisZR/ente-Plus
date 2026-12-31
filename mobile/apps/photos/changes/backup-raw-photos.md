@@ -1,0 +1,1 @@
+- Turn off “Backup RAW photos” in Backup settings to skip RAW files during automatic backup. You can still upload them manually.

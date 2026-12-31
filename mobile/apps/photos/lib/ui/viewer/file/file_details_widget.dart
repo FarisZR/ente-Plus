@@ -24,6 +24,7 @@ import "package:photos/module/metadata/exif.dart";
 import "package:photos/module/metadata/video.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/file_magic_service.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/src/rust/api/metadata_api.dart" show megapixels;
 import 'package:photos/ui/viewer/file/file_caption_widget.dart';
 import "package:photos/ui/viewer/file_details/added_by_widget.dart";
@@ -35,6 +36,8 @@ import "package:photos/ui/viewer/file_details/file_properties_item_widget.dart";
 import "package:photos/ui/viewer/file_details/location_tags_widget.dart";
 import "package:photos/ui/viewer/file_details/preview_properties_item_widget.dart";
 import "package:photos/ui/viewer/file_details/video_exif_item.dart";
+import "package:photos/ui/viewer/people/immich/immich_photo_people.dart";
+import "package:photos/ui/viewer/people/immich/immich_widgets.dart";
 
 class FileDetailsWidget extends StatefulWidget {
   final EnteFile file;
@@ -194,11 +197,29 @@ class _FileDetailsWidgetState extends State<FileDetailsWidget> {
       const SizedBox(height: Spacing.xxl),
     ]);
 
-    if (hasGrantedMLConsent) {
-      fileDetailsTiles.addAll([
-        FacesItemWidget(file),
-        const SizedBox(height: Spacing.xxl),
-      ]);
+    final nativePeople = hasGrantedMLConsent
+        ? Padding(
+            padding: const EdgeInsets.only(bottom: Spacing.xxl),
+            child: FacesItemWidget(file),
+          )
+        : const SizedBox.shrink();
+    final peopleService = ImmichPeopleService.instance;
+    if (file.isUploaded &&
+        !file.isTrash &&
+        !file.isDeviceTrash &&
+        peopleService.hasLocalIndex) {
+      fileDetailsTiles.add(
+        ImmichDirectoryBuilder(
+          service: peopleService,
+          fallback: nativePeople,
+          builder: (directory) => ImmichPhotoPeople(
+            directory: directory,
+            fileID: file.uploadedFileID!,
+          ),
+        ),
+      );
+    } else {
+      fileDetailsTiles.add(nativePeople);
     }
 
     fileDetailsTiles.addAll([

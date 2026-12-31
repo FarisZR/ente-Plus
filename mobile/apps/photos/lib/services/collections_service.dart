@@ -649,7 +649,7 @@ class CollectionsService {
         : const <int, int>{};
 
     return (Collection first, Collection second) {
-      final comparison = switch (effectiveSortKey) {
+      var comparison = switch (effectiveSortKey) {
         AlbumSortKey.albumName => compareNames(
           first.displayName,
           second.displayName,
@@ -662,6 +662,11 @@ class CollectionsService {
           first.updationTime,
         ),
       };
+      // Keep albums captured at the same time stable across syncs.
+      if (comparison == 0 && effectiveSortKey == AlbumSortKey.newestPhoto) {
+        comparison = compareNames(first.displayName, second.displayName);
+        if (comparison == 0) comparison = first.id.compareTo(second.id);
+      }
       return effectiveSortDirection == AlbumSortDirection.ascending
           ? comparison
           : -comparison;

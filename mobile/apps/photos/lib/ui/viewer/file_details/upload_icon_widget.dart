@@ -228,9 +228,9 @@ class _UpdateIconWidgetState extends State<UploadIconWidget> {
                     ], "pendingFilesAdd"),
                   );
                 }
-                await RemoteSyncService.instance.whiteListVideoForUpload(
+                await RemoteSyncService.instance.allowManualUploads([
                   widget.file,
-                );
+                ]);
                 RemoteSyncService.instance.sync().ignore();
                 if (mounted) {
                   setState(() {

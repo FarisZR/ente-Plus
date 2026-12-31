@@ -8,7 +8,9 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.serialization' version '2.4.21'
 }
 
-if (file("google-services.json").exists()) {
+// Ente Plus has a separate package ID and no upstream Firebase project.
+def plusBuild = gradle.startParameter.taskNames.any { it.toLowerCase().contains("plus") }
+if (!plusBuild && file("google-services.json").exists()) {
     apply plugin: "com.google.gms.google-services"
 }
 
@@ -64,6 +66,7 @@ android {
 
     sourceSets {
         main.java.srcDirs += 'src/main/kotlin'
+        plus.manifest.srcFile 'src/fdroid/AndroidManifest.xml'
     }
 
     lintOptions {
@@ -81,7 +84,12 @@ android {
         consumerProguardFiles 'proguard-rules.pro'
         ndk {
             abiFilters.clear()
-            abiFilters "armeabi-v7a", "arm64-v8a"
+            if (plusBuild && project.findProperty("target-platform") == "android-x64") {
+                // A profile build for the emulator. Keep x86 out of phone releases.
+                abiFilters "x86_64"
+            } else {
+                abiFilters "armeabi-v7a", "arm64-v8a"
+            }
         }
     }
 
@@ -96,6 +104,11 @@ android {
 
     flavorDimensions "default"
     productFlavors {
+        create("plus") {
+            dimension "default"
+            applicationIdSuffix ".plus"
+            matchingFallbacks = ["fdroid", "independent"]
+        }
         independent {
             dimension "default"
             applicationIdSuffix ".independent"
@@ -142,7 +155,9 @@ android {
     packagingOptions {
         jniLibs {
             pickFirsts += ['**/libc++_shared.so']
-            useLegacyPackaging = false
+            // Compress both ARM ABIs for direct downloads. Android extracts only
+            // the matching native libraries on installation.
+            useLegacyPackaging = plusBuild
         }
     }
 

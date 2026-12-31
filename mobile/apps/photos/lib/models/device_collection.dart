@@ -7,6 +7,7 @@ class DeviceCollection {
   final int count;
   final bool shouldBackup;
   final int modifiedAt;
+  final int? newestPhotoTime;
   UploadStrategy uploadStrategy;
   final String? coverId;
   int? collectionID;
@@ -23,6 +24,7 @@ class DeviceCollection {
     this.count = 0,
     this.collectionID,
     this.modifiedAt = 0,
+    this.newestPhotoTime,
     this.thumbnail,
     this.uploadStrategy = UploadStrategy.ifMissing,
     this.shouldBackup = false,

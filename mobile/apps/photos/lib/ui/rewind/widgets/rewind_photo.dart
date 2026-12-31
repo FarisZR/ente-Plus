@@ -163,11 +163,12 @@ class RewindThumbnailCache {
   }
 
   Future<bool> _savesFromServer(EnteFile file) async {
+    final request = requestThumbnailFromServer(file);
     try {
-      await getThumbnailFromServer(file).timeout(_serverPatience);
+      await request.future.timeout(_serverPatience);
       return true;
     } on TimeoutException {
-      removePendingGetThumbnailRequestIfAny(file);
+      request.release();
       _serverStalled = true;
       return false;
     } catch (_) {

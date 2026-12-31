@@ -98,6 +98,7 @@ class _DeviceFolderPageState extends State<DeviceFolderPage> {
       },
     );
     final gallery = Gallery(
+      respectRawPreference: true,
       key: ValueKey("device_folder:${widget.deviceCollection.id}"),
       appBar: appBar,
       asyncLoader: _loadFiles,

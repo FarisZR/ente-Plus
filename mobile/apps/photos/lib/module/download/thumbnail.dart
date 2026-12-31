@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:collection';
 import 'dart:io';
 import "dart:typed_data";
 
@@ -22,23 +21,47 @@ import 'package:photos/models/file/file.dart';
 import 'package:photos/models/file/file_type.dart';
 import 'package:photos/module/download/file.dart';
 import "package:photos/module/download/file_url.dart";
+import "package:photos/module/download/thumbnail_queue.dart";
 import "package:photos/services/collections_service.dart";
 import "package:photos/utils/file_key.dart";
 import 'package:uuid/uuid.dart';
 
 final _logger = Logger("ThumbnailUtil");
 final _uploadIDToDownloadItem = <int, _ThumbnailDownload>{};
-final _downloadQueue = Queue<_ThumbnailDownload>();
-const int _maximumConcurrentDownloads = 500;
+final _downloadQueue = ThumbnailQueue<_ThumbnailDownload>(12, _downloadItem);
 const int _maximumThumbnailCompressionAttempts = 2;
 
 class _ThumbnailDownload {
   final EnteFile file;
-  final Completer<Uint8List> completer;
-  final CancelToken cancelToken;
+  final int uploadedFileID;
+  final completer = Completer<Uint8List>();
+  final cancelToken = CancelToken();
   int counter = 0;
 
-  _ThumbnailDownload(this.file, this.completer, this.cancelToken, this.counter);
+  _ThumbnailDownload(this.file) : uploadedFileID = file.uploadedFileID!;
+}
+
+/// One consumer of a shared download, including the asynchronous disk lookup.
+/// Releasing an old handle can never cancel a replacement for the same file.
+class ThumbnailRequest {
+  final Future<Uint8List> future;
+  _ThumbnailDownload? _item;
+
+  ThumbnailRequest._(_ThumbnailDownload item)
+    : _item = item,
+      future = item.completer.future {
+    item.counter++;
+  }
+
+  void release() {
+    final item = _item;
+    _item = null;
+    if (item == null || !_isCurrent(item) || item.completer.isCompleted) return;
+    if (--item.counter > 0) return;
+    _removeIfCurrent(item);
+    item.cancelToken.cancel();
+    item.completer.completeError(RequestCancelledError());
+  }
 }
 
 Future<Uint8List> compressThumbnail(Uint8List thumbnail) {
@@ -83,24 +106,6 @@ void preloadThumbnail(EnteFile file) {
   }
 }
 
-Future<({bool acquiredPendingRequestRef, Future<void> pendingRequest})>
-preloadThumbnailWithPendingRequestRef(EnteFile file) async {
-  if (!file.isRemoteOnlyFile) {
-    unawaited(getThumbnailFromLocal(file));
-    return (
-      acquiredPendingRequestRef: false,
-      pendingRequest: Future<void>.value(),
-    );
-  }
-  final request = await _getThumbnailFromServerRequest(file);
-  final pendingRequest = request.future.then<void>((_) {}, onError: (_, _) {});
-  unawaited(pendingRequest);
-  return (
-    acquiredPendingRequestRef: request.acquiredPendingRequestRef,
-    pendingRequest: pendingRequest,
-  );
-}
-
 // cachedThumbnailPath requires an uploaded file ID.
 Future<File?> getThumbnailForUploadedFile(EnteFile file) async {
   final cachedThumbnail = cachedThumbnailPath(file);
@@ -131,44 +136,36 @@ Future<File?> getThumbnailForUploadedFile(EnteFile file) async {
   return null;
 }
 
-Future<Uint8List> getThumbnailFromServer(EnteFile file) async {
-  final request = await _getThumbnailFromServerRequest(file);
-  return request.future;
+Future<Uint8List> getThumbnailFromServer(EnteFile file) async =>
+    requestThumbnailFromServer(file).future;
+
+ThumbnailRequest requestThumbnailFromServer(EnteFile file) {
+  final existing = _uploadIDToDownloadItem[file.uploadedFileID];
+  if (existing != null) return ThumbnailRequest._(existing);
+  final item = _ThumbnailDownload(file);
+  _uploadIDToDownloadItem[item.uploadedFileID] = item;
+  final request = ThumbnailRequest._(item);
+  unawaited(_readOrDownloadThumbnail(item));
+  return request;
 }
 
-Future<({Future<Uint8List> future, bool acquiredPendingRequestRef})>
-_getThumbnailFromServerRequest(EnteFile file) async {
-  final cachedThumbnail = cachedThumbnailPath(file);
-  final cachedData = await _readCachedThumbnailIfPresent(cachedThumbnail, file);
-  if (cachedData != null) {
-    return (
-      future: Future<Uint8List>.value(cachedData),
-      acquiredPendingRequestRef: false,
+Future<void> _readOrDownloadThumbnail(_ThumbnailDownload item) async {
+  try {
+    final cachedData = await _readCachedThumbnailIfPresent(
+      cachedThumbnailPath(item.file),
+      item.file,
     );
-  }
-  final existing = _uploadIDToDownloadItem[file.uploadedFileID];
-  if (existing == null) {
-    final item = _ThumbnailDownload(
-      file,
-      Completer<Uint8List>(),
-      CancelToken(),
-      1,
-    );
-    _uploadIDToDownloadItem[file.uploadedFileID!] = item;
-    if (_downloadQueue.length >= _maximumConcurrentDownloads) {
-      final oldest = _downloadQueue.removeFirst();
-      _removeIfCurrent(oldest);
-      oldest.cancelToken.cancel();
-      if (!oldest.completer.isCompleted) {
-        oldest.completer.completeError(RequestCancelledError());
-      }
+    if (!_isCurrent(item)) return;
+    if (cachedData == null) {
+      _downloadQueue.add(item);
+      return;
     }
-    _downloadQueue.add(item);
-    _downloadItem(item);
-    return (future: item.completer.future, acquiredPendingRequestRef: true);
-  } else {
-    existing.counter++;
-    return (future: existing.completer.future, acquiredPendingRequestRef: true);
+    _removeIfCurrent(item);
+    item.completer.complete(cachedData);
+  } catch (e, s) {
+    if (!_isCurrent(item)) return;
+    _removeIfCurrent(item);
+    item.completer.completeError(e, s);
   }
 }
 
@@ -281,21 +278,11 @@ getVideoThumbnailFromInAppCacheFile(EnteFile file) async {
   }
 }
 
-void removePendingGetThumbnailRequestIfAny(EnteFile file) {
-  final item = _uploadIDToDownloadItem[file.uploadedFileID];
-  if (item != null) {
-    item.counter--;
-    if (item.counter <= 0) {
-      _removeIfCurrent(item);
-      item.cancelToken.cancel();
-    }
-  }
-}
-
-void _downloadItem(_ThumbnailDownload item) async {
+Future<void> _downloadItem(_ThumbnailDownload item) async {
   try {
     await _downloadAndDecryptThumbnail(item);
   } catch (e, s) {
+    if (!_isCurrent(item)) return;
     _logger.severe(
       "Failed to download thumbnail " + item.file.toString(),
       e,
@@ -322,6 +309,7 @@ Future<void> _downloadAndDecryptThumbnail(_ThumbnailDownload item) async {
         file.uploadedFileID!,
         FileUrlType.publicThumbnail,
         headers: headers,
+        cancelToken: item.cancelToken,
       );
       encryptedThumbnail = (await NetworkClient.instance.downloadDio.get(
         signedUrl ??
@@ -329,6 +317,7 @@ Future<void> _downloadAndDecryptThumbnail(_ThumbnailDownload item) async {
               file.uploadedFileID!,
               FileUrlType.publicThumbnail,
             ),
+        cancelToken: item.cancelToken,
         options: Options(
           headers: signedUrl == null ? headers : null,
           responseType: ResponseType.bytes,
@@ -357,6 +346,9 @@ Future<void> _downloadAndDecryptThumbnail(_ThumbnailDownload item) async {
     }
   } catch (e) {
     if (e is DioException && CancelToken.isCancel(e)) {
+      if (_isCurrent(item)) {
+        item.completer.completeError(RequestCancelledError());
+      }
       return;
     }
     rethrow;
@@ -382,28 +374,32 @@ Future<void> _downloadAndDecryptThumbnail(_ThumbnailDownload item) async {
     }
     return;
   }
+  if (!_isCurrent(item)) return;
   data = await compressThumbnailToSizeLimit(data, maxAttempts: 1);
   if (!_isCurrent(item)) {
     return;
   }
   ThumbnailInMemoryLruCache.put(item.file, data);
   final cachedThumbnail = cachedThumbnailPath(item.file);
-  // Readers can use the in-memory copy while this is written to disk.
-  unawaited(_writeCachedThumbnail(cachedThumbnail, data));
-  if (!item.completer.isCompleted) {
-    item.completer.complete(data);
+  // Publish immediately. Keep ownership through the write so a second
+  // reader doesn't open a partially written cache file or start another GET.
+  item.completer.complete(data);
+  try {
+    await _writeCachedThumbnail(cachedThumbnail, data);
+  } catch (error, stack) {
+    _logger.warning("Could not cache thumbnail", error, stack);
   }
 }
 
 // A canceled download can finish after a replacement for the same file starts.
 // Only the request that still owns the map entry may publish or clear state.
 bool _isCurrent(_ThumbnailDownload item) =>
-    identical(_uploadIDToDownloadItem[item.file.uploadedFileID], item);
+    identical(_uploadIDToDownloadItem[item.uploadedFileID], item);
 
 void _removeIfCurrent(_ThumbnailDownload item) {
-  _downloadQueue.removeWhere((queued) => identical(queued, item));
+  _downloadQueue.remove(item);
   if (_isCurrent(item)) {
-    _uploadIDToDownloadItem.remove(item.file.uploadedFileID);
+    _uploadIDToDownloadItem.remove(item.uploadedFileID);
   }
 }
 
@@ -417,6 +413,7 @@ Future<Uint8List?> _readCachedThumbnailIfPresent(
   }
   try {
     final data = await cachedThumbnail.readAsBytes();
+    if (data.isEmpty) return null;
     ThumbnailInMemoryLruCache.put(file, data, size);
     return data;
   } on FileSystemException catch (e) {

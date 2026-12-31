@@ -11,6 +11,8 @@ import 'package:photos/db/files_db.dart';
 import 'package:photos/events/local_photos_updated_event.dart';
 import 'package:photos/events/sync_status_update_event.dart';
 import 'package:photos/main.dart' as app;
+import 'package:photos/models/file/file.dart';
+import 'package:photos/models/file/file_type.dart';
 import 'package:photos/service_locator.dart';
 import 'package:photos/services/collections_service.dart';
 import 'package:photos/services/sync/local_sync_service.dart';
@@ -78,6 +80,53 @@ void main() {
     expect(events.single.status, SyncStatus.error);
     expect(events.single.error, same(denied));
   }
+
+  test(
+    'pausing RAW excludes queued work but preserves manual uploads',
+    () async {
+      final raw = EnteFile()
+        ..localID = 'camera-raw'
+        ..title = 'PXL_20250203.RAW-02.ORIGINAL.DnG'
+        ..fileType = FileType.image;
+      final jpeg = EnteFile()
+        ..localID = 'camera-jpeg'
+        ..title = 'PXL_20250203.RAW-01.COVER.jpg'
+        ..fileType = FileType.image;
+      final video = EnteFile()
+        ..localID = 'video'
+        ..title = 'renamed.NEF'
+        ..fileType = FileType.video;
+      bool skips(EnteFile file) =>
+          remote.shouldSkipRawUpload(file, remote.manualUploadIDs);
+      expect(backupSettings.shouldBackupRawPhotos(), isTrue);
+      expect(skips(raw), isFalse);
+      await backupSettings.setBackupRawPhotos(false);
+      addTearDown(() => backupSettings.setBackupRawPhotos(true));
+      expect(skips(raw), isTrue);
+      expect(skips(jpeg), isFalse);
+      expect(skips(video), isFalse);
+      expect(await remote.allowManualUploads([raw, jpeg]), isTrue);
+      expect(await remote.allowManualUploads([raw]), isFalse);
+      expect(remote.manualUploadIDs, {'camera-raw'});
+      expect(skips(raw), isFalse);
+      // A previous manual exception must not start an automatic reupload.
+      raw.uploadedFileID = 5;
+      expect(skips(raw), isTrue);
+      final addedWhileSyncing = EnteFile()
+        ..localID = 'camera-raw-new'
+        ..fileType = FileType.image
+        ..title = 'new.dng';
+      await remote.allowManualUploads([addedWhileSyncing]);
+      await remote.finishManualUploads({'camera-raw'});
+      expect(remote.manualUploadIDs, {'camera-raw-new'});
+      raw.uploadedFileID = null;
+      expect(skips(raw), isTrue);
+      expect(skips(addedWhileSyncing), isFalse);
+      await remote.finishManualUploads({'camera-raw-new'});
+      await backupSettings.setBackupRawPhotos(true);
+      expect(skips(raw), isFalse);
+    },
+  );
 
   test(
     'photo updates show one access error and stop a joining backup',

@@ -11,31 +11,9 @@ import 'package:logging/logging.dart';
 import "package:photos/models/file/file.dart";
 import "package:photos/module/metadata/exif.dart" show getExif;
 
+export "package:photos/utils/raw_image.dart" show isRawImageExtension;
+
 final _logger = Logger("ImageUtil");
-
-const Set<String> _rawImageExtensions = {
-  'arw', // Sony
-  'cr2', 'cr3', // Canon
-  'nef', 'nrw', // Nikon
-  'dng', // Adobe/generic
-  'orf', // Olympus
-  'raf', // Fuji
-  'rw2', // Panasonic
-  'pef', // Pentax
-  'srw', // Samsung
-  '3fr', 'fff', // Hasselblad
-  'rwl', // Leica
-  'x3f', // Sigma
-  'iiq', // Phase One
-  'kdc', 'dcr', // Kodak
-  'mrw', // Minolta
-  'erf', // Epson
-  'mef', // Mamiya
-  'raw', // Generic
-};
-
-bool isRawImageExtension(String extension) =>
-    _rawImageExtensions.contains(extension.toLowerCase());
 
 Future<Size> getImageSize(ImageProvider imageProvider) {
   final completer = Completer<Size>();

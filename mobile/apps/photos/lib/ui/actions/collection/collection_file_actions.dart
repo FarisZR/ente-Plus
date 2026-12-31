@@ -160,7 +160,7 @@ extension CollectionFileActions on CollectionActions {
             for (final file in filesPendingUpload) {
               file.collectionID = collection.id;
             }
-            await RemoteSyncService.instance.whiteListVideosForUpload(
+            await RemoteSyncService.instance.allowManualUploads(
               filesPendingUpload,
             );
             // filesPendingUpload might be getting ignored during auto-upload
@@ -293,7 +293,7 @@ extension CollectionFileActions on CollectionActions {
           for (final file in filesPendingUpload) {
             file.collectionID = collectionID;
           }
-          await RemoteSyncService.instance.whiteListVideosForUpload(
+          await RemoteSyncService.instance.allowManualUploads(
             filesPendingUpload,
           );
           // filesPendingUpload might be getting ignored during auto-upload

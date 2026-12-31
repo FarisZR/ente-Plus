@@ -1,5 +1,6 @@
 import "package:ente_components/ente_components.dart";
 import "package:ente_strings/ente_strings.dart";
+import "package:flutter/services.dart" show appFlavor;
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
 import "package:photos/core/event_bus.dart";
@@ -32,7 +33,6 @@ class _DeveloperSettingsPageState extends State<DeveloperSettingsPage> {
     final colorScheme = getEnteColorScheme(context);
     final textTheme = getEnteTextTheme(context);
     final endpoint = endpointConfig.endpoint;
-    _logger.info("Current endpoint is: $endpoint");
     return Scaffold(
       resizeToAvoidBottomInset: true,
       backgroundColor: colorScheme.backgroundColour,
@@ -48,7 +48,9 @@ class _DeveloperSettingsPageState extends State<DeveloperSettingsPage> {
           },
         ),
         title: Text(
-          context.strings.developerSettings,
+          appFlavor == "plus"
+              ? context.strings.serverEndpoint
+              : context.strings.developerSettings,
           style: textTheme.largeBold,
         ),
         centerTitle: true,
@@ -73,7 +75,6 @@ class _DeveloperSettingsPageState extends State<DeveloperSettingsPage> {
                 label: context.strings.save,
                 onTap: () async {
                   final url = _urlController.text.trim();
-                  _logger.info("Entered endpoint: $url");
                   final modeToggleMessage =
                       await _maybeToggleLocalGalleryModeOption(url);
                   if (modeToggleMessage != null) {
@@ -86,9 +87,14 @@ class _DeveloperSettingsPageState extends State<DeveloperSettingsPage> {
                   }
                   try {
                     final uri = Uri.parse(url);
-                    if ((uri.scheme == "http" || uri.scheme == "https")) {
-                      await _ping(url);
-                      await endpointConfig.setEndpoint(url);
+                    if ((uri.scheme == "http" || uri.scheme == "https") &&
+                        uri.host.isNotEmpty &&
+                        uri.userInfo.isEmpty &&
+                        !uri.hasQuery &&
+                        !uri.hasFragment) {
+                      final base = url.replaceFirst(RegExp(r"/+$"), "");
+                      await _ping(base);
+                      await endpointConfig.setEndpoint(base);
                       if (!context.mounted) return;
                       showToast(
                         context,

@@ -156,6 +156,7 @@ Future<Set<FileMLInstruction>> _carryOver(
 }
 
 bool _canCarryOver(FileMLInstruction instruction) =>
+    !instruction.useImmich &&
     instruction.file.isOwner &&
     (instruction.file.localID ?? '').isNotEmpty &&
     (instruction.shouldRunFaces || instruction.shouldRunClip);

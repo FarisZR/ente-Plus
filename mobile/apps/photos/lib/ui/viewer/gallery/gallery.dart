@@ -17,6 +17,7 @@ import "package:photos/events/gallery_layout_changed_event.dart";
 import "package:photos/events/homepage_swipe_to_select_in_progress_event.dart";
 import 'package:photos/events/local_photos_updated_event.dart';
 import 'package:photos/events/tab_changed_event.dart';
+import 'package:photos/models/file/extensions/file_props.dart';
 import 'package:photos/models/file/file.dart';
 import "package:photos/models/file/file_sort_order.dart";
 import 'package:photos/models/file_load_result.dart';
@@ -62,6 +63,7 @@ typedef NewLocalFilesResolver =
 
 class Gallery extends StatefulWidget {
   final GalleryLoader asyncLoader;
+  final bool respectRawPreference;
   final List<EnteFile>? initialFiles;
   final Stream<FilesUpdatedEvent>? reloadEvent;
   final List<Stream<Event>>? forceReloadEvents;
@@ -110,6 +112,7 @@ class Gallery extends StatefulWidget {
 
   const Gallery({
     required this.asyncLoader,
+    this.respectRawPreference = false,
     required this.tagPrefix,
     this.appBar,
     this.selectedFiles,
@@ -288,6 +291,19 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
         );
       }
     });
+    if (widget.respectRawPreference) {
+      _forceReloadEventSubscriptions.add(
+        Bus.instance.on<RawVisibilityChangedEvent>().listen((_) {
+          if (!mounted) return;
+          final selection = widget.selectedFiles;
+          if (localSettings.hideRawPhotos && selection != null) {
+            final hidden = selection.files.where((f) => f.isRawImage).toSet();
+            if (hidden.isNotEmpty) selection.unSelectAll(hidden);
+          }
+          _loadFilesOneAtATime();
+        }),
+      );
+    }
     if (widget.forceReloadEvents != null) {
       for (final event in widget.forceReloadEvents!) {
         _forceReloadEventSubscriptions.add(
@@ -309,10 +325,9 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
         );
       }
     }
-    if (widget.initialFiles != null &&
-        !_sortOrderAsc &&
-        !_sortOrder.isFilename) {
-      _onFilesLoaded(widget.initialFiles!);
+    final initial = widget.initialFiles;
+    if (initial != null && !_sortOrderAsc && !_sortOrder.isFilename) {
+      _onFilesLoaded(_visibleFiles(initial));
     }
 
     _loadFilesOneAtATime(firstLimit: kInitialLoadLimit);
@@ -789,6 +804,13 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
     return shouldReloadFromDB;
   }
 
+  List<EnteFile> _visibleFiles(List<EnteFile> files) {
+    if (!widget.respectRawPreference || !localSettings.hideRawPhotos) {
+      return files;
+    }
+    return files.where((file) => !file.isRawImage).toList();
+  }
+
   bool _onFilesLoaded(List<EnteFile> files) {
     _allGalleryFiles = files;
     _hasLoadedFiles = true;
@@ -817,7 +839,7 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
         .nonNulls
         .toSet();
     final filesToAdd =
-        resolvedFiles
+        _visibleFiles(resolvedFiles)
             .where(
               (file) =>
                   file.localID != null && visibleLocalIDs.add(file.localID!),
@@ -929,13 +951,17 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
     try {
       final sortOrder = _sortOrder;
       final startTime = DateTime.now().microsecondsSinceEpoch;
-      final result = await widget.asyncLoader(
+      final loaded = await widget.asyncLoader(
         galleryLoadStartTime,
         galleryLoadEndTime,
         limit: sortOrder.isFilename ? null : limit,
         asc: sortOrder.ascending,
       );
       if (sortOrder != _sortOrder) return await _loadFiles();
+      final result = FileLoadResult(
+        _visibleFiles(loaded.files),
+        loaded.hasMore,
+      );
       final endTime = DateTime.now().microsecondsSinceEpoch;
       final duration = Duration(microseconds: endTime - startTime);
       _logger.info(
@@ -1125,13 +1151,16 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
       final tileHeight =
           (widthAvailable - (photoGridSize - 1) * GalleryGroups.spacing) /
           photoGridSize;
+      final initial = widget.initialFiles;
+      final preview = widget.respectRawPreference && localSettings.hideRawPhotos
+          ? initial?.where((file) => !file.isRawImage).firstOrNull
+          : initial?.firstOrNull;
       final placeholder =
           !_sortOrder.isFilename &&
               _hasUsableSize(viewSize) &&
               tileHeight.isFinite &&
               tileHeight > 0 &&
-              widget.initialFiles != null &&
-              widget.initialFiles!.isNotEmpty
+              preview != null
           ? Column(
               mainAxisAlignment: MainAxisAlignment.start,
               children: [
@@ -1149,7 +1178,7 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
                     height: tileHeight,
                     width: tileHeight,
                     child: GalleryFileWidget(
-                      file: widget.initialFiles!.first,
+                      file: preview,
                       selectedFiles: null,
                       limitSelectionToOne: false,
                       tag: widget.tagPrefix,
@@ -1167,7 +1196,7 @@ class GalleryState extends State<Gallery> with WidgetsBindingObserver {
         child:
             widget.scrollInitialPlaceholder &&
                 widget.header != null &&
-                (widget.initialFiles?.isNotEmpty ?? false)
+                preview != null
             ? SingleChildScrollView(
                 primary: false,
                 physics: _scrollPhysics,

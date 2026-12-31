@@ -52,6 +52,8 @@ class EntityService {
     return await _db.getEntities(type);
   }
 
+  Future<bool> hasImmichPerson(int ownerID) => _db.hasImmichPerson(ownerID);
+
   Future<LocalEntityData?> getEntity(EntityType type, String id) async {
     return await _db.getEntity(type, id);
   }
@@ -103,7 +105,9 @@ class EntityService {
     );
 
     await _db.upsertEntities([localData]);
-    syncEntities().ignore();
+    // Immich appends one edit per file. Avoid resyncing the unrelated
+    // location, smart album and native face indexes for each one.
+    if (type != EntityType.immich) syncEntities().ignore();
     return localData;
   }
 
@@ -226,6 +230,8 @@ class EntityService {
       );
       return entityKey;
     } on EntityKeyNotFound {
+      // Only the trusted worker provisions the Immich index.
+      if (type == EntityType.immich) rethrow;
       _logger.info("EntityKeyNotFound generating key for type $type");
       final key = CryptoUtil.generateKey();
       final encryptedKeyData = CryptoUtil.encryptSync(key, _config.getKey()!);

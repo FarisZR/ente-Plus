@@ -21,6 +21,7 @@ import 'package:photos/models/location/location.dart';
 import "package:photos/models/metadata/common_keys.dart";
 import "package:photos/models/metadata/file_magic.dart";
 import "package:photos/services/filter/db_filters.dart";
+import "package:photos/utils/raw_image.dart";
 import "package:sqlite_async/sqlite3_common.dart";
 import 'package:sqlite_async/sqlite_async.dart';
 import "package:worker_pool/worker_pool.dart";
@@ -1090,20 +1091,31 @@ class FilesDB with SqlDbBase {
     return convertToFiles(results);
   }
 
-  Future<List<int>> getUploadedFileIDsToBeUpdated(int ownerID) async {
+  Future<List<int>> getUploadedFileIDsToBeUpdated(
+    int ownerID, {
+    bool excludeRawPhotos = false,
+  }) async {
     final db = await instance.sqliteAsyncDB;
+    final extraColumns = excludeRawPhotos
+        ? ', $columnTitle, $columnFileType'
+        : '';
     final rows = await db.getAll(
-      'SELECT DISTINCT $columnUploadedFileID FROM $filesTable WHERE '
+      'SELECT DISTINCT $columnUploadedFileID$extraColumns FROM $filesTable WHERE '
       '($columnLocalID IS NOT NULL AND $columnOwnerID = ? AND '
       '($columnUploadedFileID IS NOT NULL AND $columnUploadedFileID IS NOT -1) '
       'AND $columnUpdationTime IS NULL) ORDER BY $columnCreationTime DESC ',
       [ownerID],
     );
-    final uploadedFileIDs = <int>[];
+    final uploadedFileIDs = <int>{};
     for (final row in rows) {
+      if (excludeRawPhotos &&
+          row[columnFileType] == getInt(FileType.image) &&
+          isRawImageName(row[columnTitle] as String? ?? '')) {
+        continue;
+      }
       uploadedFileIDs.add(row[columnUploadedFileID] as int);
     }
-    return uploadedFileIDs;
+    return uploadedFileIDs.toList();
   }
 
   Future<List<EnteFile>> getFilesInAllCollection(
@@ -1692,6 +1704,31 @@ class FilesDB with SqlDbBase {
     return rows.map((row) => row[columnLocalID] as String).toSet();
   }
 
+  Future<Set<String>> getRawImageLocalIDs(Set<String> localIDs) async {
+    if (localIDs.isEmpty) return {};
+    final db = await instance.sqliteAsyncDB;
+    final result = <String>{};
+    final ids = localIDs.toList(growable: false);
+    const maxInParams = 900;
+    for (var i = 0; i < ids.length; i += maxInParams) {
+      final batch = ids.sublist(i, min(i + maxInParams, ids.length));
+      final params = List.filled(batch.length, '?').join(',');
+      final rows = await db.getAll(
+        '''
+        SELECT $columnLocalID, $columnTitle FROM $filesTable
+        WHERE $columnFileType = ? AND $columnLocalID IN ($params)
+      ''',
+        [getInt(FileType.image), ...batch],
+      );
+      for (final row in rows) {
+        if (isRawImageName(row[columnTitle] as String? ?? '')) {
+          result.add(row[columnLocalID] as String);
+        }
+      }
+    }
+    return result;
+  }
+
   Future<void> deleteUnSyncedLocalFiles(List<String> localIDs) async {
     final inParam = localIDs.map((id) => "'$id'").join(',');
     final db = await instance.sqliteAsyncDB;
@@ -1809,7 +1846,7 @@ class FilesDB with SqlDbBase {
     final enteWatch = EnteWatch("getCollectionIDToNewestFileTime")..start();
     final db = await instance.sqliteAsyncDB;
     final time = await ordersByLocalDateTime()
-        ? columnLocalDateTime
+        ? 'COALESCE($columnLocalDateTime, $columnCreationTime)'
         : columnCreationTime;
     final rows = await db.getAll('''
       SELECT $columnCollectionID, MAX($time) AS newest_file_time

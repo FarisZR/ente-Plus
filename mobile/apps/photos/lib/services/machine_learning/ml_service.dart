@@ -580,12 +580,14 @@ class MLService {
         return MlRunDisposition.stopped;
       }
 
+      final useImmich = await useImmichForFaces(mode);
       if (remoteSyncOnly) {
         if (localSettings.remoteFetchEnabled && canFetch()) {
           await _fetchAndIndexAllImages(
             mode: mode,
             control: control,
             allowImageIndexing: false,
+            useImmich: useImmich,
           );
         }
         if (control.stopRequested) {
@@ -597,8 +599,9 @@ class MLService {
             : MlRunDisposition.completed;
       }
 
-      final int unclusteredFacesCount = await mlDataDB
-          .getUnclusteredFaceCount();
+      final unclusteredFacesCount = useImmich
+          ? 0
+          : await mlDataDB.getUnclusteredFaceCount();
       if (unclusteredFacesCount > _forceClusteringFaceCountForMode(mode)) {
         _logger.info(
           "There are $unclusteredFacesCount unclustered faces, doing clustering first",
@@ -616,16 +619,19 @@ class MLService {
           control: control,
           allowImageIndexing: allowImageIndexing,
           maxFilesToIndex: maxFilesToIndex,
+          useImmich: useImmich,
         );
       }
       if (control.stopRequested) {
         _logRunStopped(control, "before final clustering");
         return MlRunDisposition.stopped;
       }
-      _facesClusteredByLastRun = flagService.clusteringV2
-          ? await _clusterAllImages(control: control, caughtUp: caughtUp)
-          : (await mlDataDB.getUnclusteredFaceCount()) == 0 ||
-                await _clusterAllImages(control: control);
+      if (!useImmich) {
+        _facesClusteredByLastRun = flagService.clusteringV2
+            ? await _clusterAllImages(control: control, caughtUp: caughtUp)
+            : (await mlDataDB.getUnclusteredFaceCount()) == 0 ||
+                  await _clusterAllImages(control: control);
+      }
       if (control.stopRequested) {
         _logRunStopped(control, "before post-run cache scheduling");
         return MlRunDisposition.stopped;
@@ -780,7 +786,11 @@ class MLService {
     final attempt = await _runExclusiveWithControl(
       MlOperation.indexing,
       control,
-      () => _fetchAndIndexAllImages(mode: mode, control: control),
+      () async => _fetchAndIndexAllImages(
+        mode: mode,
+        control: control,
+        useImmich: await useImmichForFaces(mode),
+      ),
     );
     if (attempt != MlLockAttempt.ran) {
       _logger.info(
@@ -792,6 +802,7 @@ class MLService {
 
   Future<bool> _fetchAndIndexAllImages({
     required MLMode mode,
+    required bool useImmich,
     required MlRunControl control,
     bool allowImageIndexing = true,
     int? maxFilesToIndex,
@@ -828,13 +839,15 @@ class MLService {
         await _addRewindMlCardsOnceIndexed(
           mode,
           control,
+          useImmich: useImmich,
           beforeClustering: releaseRustRuntime,
         );
       }
 
       var nextClusteringCheck = DateTime.now().add(_clusteringCheckInterval);
       Future<void> checkClustering() async {
-        if (!flagService.clusteringV2 ||
+        if (useImmich ||
+            !flagService.clusteringV2 ||
             !_canRegroupFaces ||
             DateTime.now().isBefore(nextClusteringCheck)) {
           return;
@@ -859,6 +872,7 @@ class MLService {
           fetchEmbeddingsAndInstructions(
             fileDownloadMlLimit,
             mode: mode,
+            useImmich: useImmich,
             client: client,
             control: control,
             afterRemoteBatch: afterIndexingBatch,
@@ -899,7 +913,9 @@ class MLService {
             onlyIndexingModels: true,
           );
           if (!rustRuntimePrepared) {
-            await MLIndexingRuntime.instance.prepareRustRuntime();
+            await MLIndexingRuntime.instance.prepareRustRuntime(
+              runFaces: !useImmich,
+            );
             rustRuntimePrepared = true;
           }
         }
@@ -978,6 +994,7 @@ class MLService {
   Future<void> _addRewindMlCardsOnceIndexed(
     MLMode mode,
     MlRunControl control, {
+    required bool useImmich,
     required Future<void> Function() beforeClustering,
   }) async {
     if (control.stopRequested ||
@@ -987,7 +1004,8 @@ class MLService {
     }
     _logger.info("Enough files are indexed for Rewind's ML cards");
     try {
-      if ((await _dbForMode(mode).getUnclusteredFaceCount()) > 0) {
+      if (!useImmich &&
+          (await _dbForMode(mode).getUnclusteredFaceCount()) > 0) {
         await beforeClustering();
         if (!await _clusterAllImages(control: control, caughtUp: false)) {
           return;
@@ -1204,7 +1222,7 @@ class MLService {
       actuallyRanML = result.ranML;
       if (!actuallyRanML) return actuallyRanML;
       if (result.facesRan || result.clipRan) {
-        if (instruction.isLocalGallery) {
+        if (instruction.storeLocally) {
           await mlDataDB.storeAnalysis(result.analysis);
         } else {
           await mlDataDB.commitAnalysis(
@@ -1217,7 +1235,7 @@ class MLService {
         }
       }
 
-      _logger.info("ML result for fileID ${result.fileId} stored remote+local");
+      _logger.info("Stored ML result for fileID ${result.fileId}");
       indexedOrSkipped = true;
       return actuallyRanML;
     } catch (e, s) {

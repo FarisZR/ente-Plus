@@ -68,7 +68,7 @@ class SearchQueryService {
       _searchService.getFileExtensionResults(query),
       _searchService.getLocationResults(context, query),
       _searchService
-          .getAllFace(null, minClusterSize: 10)
+          .getAllFace(null, minClusterSize: 10, peopleQuery: query)
           .then(
             (results) => results
                 .where(

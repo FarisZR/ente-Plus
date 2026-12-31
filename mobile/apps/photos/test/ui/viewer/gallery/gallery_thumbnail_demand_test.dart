@@ -11,8 +11,10 @@ import "package:flutter_test/flutter_test.dart";
 import "package:material_ui/material_ui.dart";
 import "package:package_info_plus/package_info_plus.dart";
 import "package:path_provider_platform_interface/path_provider_platform_interface.dart";
+import "package:photo_manager/photo_manager.dart" show AssetEntity;
 import "package:photos/core/cache/thumbnail_in_memory_cache.dart";
 import "package:photos/core/configuration.dart";
+import "package:photos/core/errors.dart";
 import "package:photos/core/network/network.dart";
 import "package:photos/db/files_db.dart";
 import "package:photos/ente_theme_data.dart";
@@ -20,11 +22,17 @@ import "package:photos/models/file/file.dart";
 import "package:photos/models/file/file_type.dart";
 import "package:photos/models/file_load_result.dart";
 import "package:photos/models/selected_files.dart";
+import "package:photos/module/download/thumbnail.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/favorites_service.dart";
 import "package:photos/settings/local_settings.dart";
 import "package:photos/src/rust/frb_generated.dart";
 import "package:photos/ui/home/home_gallery_widget.dart";
+import "package:photos/ui/settings/backup/backup_settings_screen.dart";
+import "package:photos/ui/settings/gallery_settings_screen.dart";
+import "package:photos/ui/settings/hide_raw_photos_setting.dart";
+import "package:photos/ui/settings/hide_shared_items_setting.dart";
+import "package:photos/ui/settings/search/settings_search_registry.dart";
 import "package:photos/ui/viewer/file/thumbnail_widget.dart";
 import "package:photos/ui/viewer/gallery/component/group/type.dart";
 import "package:photos/ui/viewer/gallery/gallery.dart";
@@ -110,6 +118,191 @@ void main() {
     PathProviderPlatform.instance = previousPathProvider;
     await directory.delete(recursive: true);
   });
+
+  EnteFile remoteFile(int id) => EnteFile()
+    ..uploadedFileID = id
+    ..generatedID = id
+    ..ownerID = 1
+    ..collectionID = 1
+    ..fileType = FileType.image
+    ..title = "remote-$id.jpg";
+
+  Future<void> waitUntil(bool Function() condition) async {
+    final timer = Stopwatch()..start();
+    while (!condition() && timer.elapsed < const Duration(seconds: 5)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    expect(condition(), isTrue);
+  }
+
+  test(
+    "consumer cancellation is idempotent and tied to the exact request",
+    () async {
+      final file = remoteFile(5000);
+      final first = requestThumbnailFromServer(file);
+      final second = requestThumbnailFromServer(file);
+      expect(identical(first.future, second.future), isTrue);
+      final cancelled = expectLater(
+        first.future,
+        throwsA(isA<RequestCancelledError>()),
+      );
+      first.release();
+      first.release();
+      await waitUntil(() => downloads.pendingIDs.contains(5000));
+      second.release();
+      final replacement = requestThumbnailFromServer(file);
+      final replacementCancelled = expectLater(
+        replacement.future,
+        throwsA(isA<RequestCancelledError>()),
+      );
+      await cancelled;
+      await waitUntil(
+        () => downloads.requestedIDs.where((id) => id == 5000).length == 2,
+      );
+      first.release();
+      await waitUntil(
+        () => downloads.pendingIDs.where((id) => id == 5000).length == 1,
+      );
+      replacement.release();
+      await replacementCancelled;
+      await waitUntil(() => downloads.pendingIDs.isEmpty);
+    },
+  );
+
+  test(
+    "rapidly removed tiles don't start network work after a disk miss",
+    () async {
+      final request = requestThumbnailFromServer(remoteFile(5001));
+      final cancelled = expectLater(
+        request.future,
+        throwsA(isA<RequestCancelledError>()),
+      );
+      request.release();
+      await cancelled;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(downloads.requestedIDs, isNot(contains(5001)));
+    },
+  );
+
+  test(
+    "a burst stays bounded and drops every queued offscreen request",
+    () async {
+      final tasks = [
+        for (var id = 5100; id < 5200; id++)
+          requestThumbnailFromServer(remoteFile(id)),
+      ];
+      final cancelled = Future.wait([
+        for (final request in tasks)
+          expectLater(request.future, throwsA(isA<RequestCancelledError>())),
+      ]);
+      await waitUntil(() => downloads.pendingIDs.length >= 12);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(downloads.pendingIDs, hasLength(12));
+      for (final request in tasks) {
+        request.release();
+      }
+      await cancelled;
+      await waitUntil(() => downloads.pendingIDs.isEmpty);
+      expect(
+        downloads.requestedIDs.where((id) => id >= 5100 && id < 5200),
+        hasLength(12),
+      );
+    },
+  );
+
+  test("local and remote IDs cannot collide in the thumbnail cache", () {
+    final local = remoteFile(5501)..localID = "5500";
+    final remote = remoteFile(5500);
+    final first = Uint8List.fromList([1]);
+    final second = Uint8List.fromList([2]);
+    ThumbnailInMemoryLruCache.put(local, first);
+    ThumbnailInMemoryLruCache.put(remote, second);
+    expect(ThumbnailInMemoryLruCache.get(local), same(first));
+    expect(ThumbnailInMemoryLruCache.get(remote), same(second));
+    ThumbnailInMemoryLruCache.clearCache(local);
+    expect(ThumbnailInMemoryLruCache.get(remote), same(second));
+    ThumbnailInMemoryLruCache.clearAll();
+  });
+
+  testWidgets("recycling a tile cannot clear the new file's local reference", (
+    tester,
+  ) async {
+    final first = _WaitingFile()
+      ..localID = "local-first"
+      ..uploadedFileID = 5301
+      ..generatedID = 5301
+      ..fileType = FileType.image;
+    final second = _WaitingFile()
+      ..localID = "local-second"
+      ..uploadedFileID = 5302
+      ..generatedID = 5302
+      ..fileType = FileType.image;
+    Future<void> mount(_WaitingFile file) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightThemeData,
+          home: ThumbnailWidget(
+            file,
+            key: const ValueKey("same-tile"),
+            rawThumbnail: true,
+          ),
+        ),
+      );
+      final timer = Stopwatch()..start();
+      while (!file.requested && timer.elapsed < const Duration(seconds: 5)) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(file.requested, isTrue);
+    }
+
+    await mount(first);
+    await mount(second);
+    first.result.complete(null);
+    await tester.pump();
+    expect(second.localID, "local-second");
+    await tester.pumpWidget(const SizedBox.shrink());
+    second.result.complete(null);
+    await tester.pumpAndSettle();
+    expect(second.localID, "local-second");
+    expect(downloads.requestedIDs, isNot(contains(5302)));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'RAW search shortcuts open the screens with the matching switches',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightThemeData,
+          localizationsDelegates: StringsLocalizations.localizationsDelegates,
+          supportedLocales: StringsLocalizations.supportedLocales,
+          home: const Scaffold(),
+        ),
+      );
+      final context = tester.element(find.byType(Scaffold));
+      // Building the full registry triggers the memories service's delayed
+      // database work, which must run outside the widget test's fake clock.
+      final items = await tester.runAsync(
+        () async => SettingsSearchRegistry.getSearchableItems(context),
+      );
+      Widget destination(String title) => items!
+          .singleWhere((item) => item.title == title)
+          .routeBuilder!(context);
+      expect(
+        destination(context.strings.backupRawPhotos),
+        isA<BackupSettingsScreen>(),
+      );
+      expect(
+        destination(context.strings.hideRawPhotos),
+        isA<GallerySettingsScreen>(),
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 5));
+    },
+  );
 
   testWidgets("pinching starts no new thumbnails in covered galleries", (
     tester,
@@ -205,76 +398,102 @@ void main() {
     await tester.pumpAndSettle();
   });
 
-  testWidgets("hiding shared items preserves the open home gallery preview", (
-    tester,
-  ) async {
-    await localSettings.setGalleryLayoutType(GalleryLayoutType.grid);
-    await localSettings.setHideSharedItemsFromHomeGallery(false);
-    await localSettings.setPhotoGridSize(4);
-    await localSettings.setGalleryGroupType(GroupType.day);
-    filesDBOpened = true;
-    await tester.runAsync(() async {
-      await FilesDB.instance.insertMultiple([
-        for (final ownerID in [1, 2])
+  testWidgets(
+    "RAW and shared items filter independently in the open gallery preview",
+    (tester) async {
+      await localSettings.setGalleryLayoutType(GalleryLayoutType.grid);
+      await localSettings.setHideSharedItemsFromHomeGallery(false);
+      await localSettings.setPhotoGridSize(4);
+      await localSettings.setGalleryGroupType(GroupType.day);
+      filesDBOpened = true;
+      await tester.runAsync(() async {
+        await FilesDB.instance.insertMultiple([
           EnteFile()
-            ..uploadedFileID = 9000 + ownerID
-            ..ownerID = ownerID
+            ..uploadedFileID = 9003
+            ..ownerID = 1
             ..collectionID = 1
-            ..title = "photo-$ownerID.jpg"
+            ..title = "unmodified.DNG"
             ..fileType = FileType.image
             ..creationTime = DateTime(2026, 10, 1).microsecondsSinceEpoch
             ..modificationTime = DateTime(2026, 10, 1).microsecondsSinceEpoch,
-      ]);
-      // Open SQLite readers outside the widget test's fake clock.
-      await (await FilesDB.instance.sqliteAsyncDB).getAll("SELECT 1");
-    });
-    final selectedFiles = SelectedFiles();
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: lightThemeData.copyWith(platform: TargetPlatform.iOS),
-        localizationsDelegates: StringsLocalizations.localizationsDelegates,
-        supportedLocales: StringsLocalizations.supportedLocales,
-        home: Scaffold(body: HomeGalleryWidget(selectedFiles: selectedFiles)),
-      ),
-    );
-    Future<void> waitForFileCount(int count) async {
-      final deadline = Stopwatch()..start();
-      while (deadline.elapsed < const Duration(seconds: 5)) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 20)),
-        );
-        await tester.pump(const Duration(milliseconds: 200));
-        final state = tester.state<GalleryState>(find.byType(Gallery));
-        if (state.galleryGroups?.allFiles.length == count) return;
-      }
-      expect(
-        tester
-            .state<GalleryState>(find.byType(Gallery))
-            .galleryGroups
-            ?.allFiles
-            .length,
-        count,
+          for (final ownerID in [1, 2])
+            EnteFile()
+              ..uploadedFileID = 9000 + ownerID
+              ..ownerID = ownerID
+              ..collectionID = 1
+              ..title = "photo-$ownerID.jpg"
+              ..fileType = FileType.image
+              ..creationTime = DateTime(2026, 10, 1).microsecondsSinceEpoch
+              ..modificationTime = DateTime(2026, 10, 1).microsecondsSinceEpoch,
+        ]);
+        // Open SQLite readers outside the widget test's fake clock.
+        await (await FilesDB.instance.sqliteAsyncDB).getAll("SELECT 1");
+      });
+      final selectedFiles = SelectedFiles();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: lightThemeData.copyWith(platform: TargetPlatform.iOS),
+          localizationsDelegates: StringsLocalizations.localizationsDelegates,
+          supportedLocales: StringsLocalizations.supportedLocales,
+          home: Scaffold(body: HomeGalleryWidget(selectedFiles: selectedFiles)),
+        ),
       );
-    }
+      Future<void> waitForFileCount(int count) async {
+        final deadline = Stopwatch()..start();
+        while (deadline.elapsed < const Duration(seconds: 5)) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 20)),
+          );
+          await tester.pump(const Duration(milliseconds: 200));
+          final state = tester.state<GalleryState>(find.byType(Gallery));
+          if (state.galleryGroups?.allFiles.length == count) return;
+        }
+        expect(
+          tester
+              .state<GalleryState>(find.byType(Gallery))
+              .galleryGroups
+              ?.allFiles
+              .length,
+          count,
+        );
+      }
 
-    await waitForFileCount(2);
-    await tester.tap(find.byIcon(Icons.more_vert_outlined).hitTestable().first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(ToggleSwitchComponent));
-    await waitForFileCount(1);
-    final gallery = tester.state<GalleryState>(find.byType(Gallery));
-    expect(gallery.galleryGroups!.allFiles.single.ownerID, 1);
-    await tester.tap(find.byKey(const ValueKey("more-photos-per-row")));
-    await tester.pumpAndSettle();
-    expect(gallery.galleryGroups!.crossAxisCount, 5);
-    await tester.tap(find.byType(ToggleSwitchComponent));
-    await waitForFileCount(2);
-    expect(find.byType(GalleryLayoutSettings), findsOneWidget);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pump(const Duration(seconds: 3));
-    selectedFiles.dispose();
-  });
+      await waitForFileCount(3);
+      await tester.tap(
+        find.byIcon(Icons.more_vert_outlined).hitTestable().first,
+      );
+      await tester.pumpAndSettle();
+      final rawToggle = find.descendant(
+        of: find.byType(HideRawPhotosSetting),
+        matching: find.byType(ToggleSwitchComponent),
+      );
+      final sharedToggle = find.descendant(
+        of: find.byType(HideSharedItemsSetting),
+        matching: find.byType(ToggleSwitchComponent),
+      );
+      await tester.tap(rawToggle);
+      await waitForFileCount(2);
+      expect(localSettings.hideRawPhotos, isTrue);
+      expect(backupSettings.shouldBackupRawPhotos(), isTrue);
+      await tester.tap(sharedToggle);
+      await waitForFileCount(1);
+      final gallery = tester.state<GalleryState>(find.byType(Gallery));
+      expect(gallery.galleryGroups!.allFiles.single.ownerID, 1);
+      await tester.tap(find.byKey(const ValueKey("more-photos-per-row")));
+      await tester.pumpAndSettle();
+      expect(gallery.galleryGroups!.crossAxisCount, 5);
+      await tester.tap(sharedToggle);
+      await waitForFileCount(2);
+      await tester.tap(rawToggle);
+      await waitForFileCount(3);
+      expect(localSettings.hideRawPhotos, isFalse);
+      expect(find.byType(GalleryLayoutSettings), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 3));
+      selectedFiles.dispose();
+    },
+  );
 }
 
 Future<void> _waitForMountedThumbnails(
@@ -299,6 +518,17 @@ Future<void> _waitForMountedThumbnails(
     await tester.pump(const Duration(milliseconds: 16));
   }
   expect(downloads.startedIDs, containsAll(ids));
+}
+
+class _WaitingFile extends EnteFile {
+  final result = Completer<AssetEntity?>();
+  bool requested = false;
+
+  @override
+  Future<AssetEntity?> get getAsset {
+    requested = true;
+    return result.future;
+  }
 }
 
 class _HeldThumbnailDownloads implements HttpClientAdapter {
@@ -328,9 +558,14 @@ class _HeldThumbnailDownloads implements HttpClientAdapter {
       );
     }
     expect(options.uri.host, "thumbnail.test");
+    startedIDs.add(id);
+    // Keep one real pending request per covered gallery, allowing the other
+    // tiles to finish without saturating the bounded queue indefinitely.
+    if ((id < 5000 || id >= 6000) && id % 1000 != 1) {
+      return ResponseBody.fromString("", 404);
+    }
     final response = Completer<ResponseBody>();
     _pending[response] = options;
-    startedIDs.add(id);
     unawaited(cancelFuture?.then((_) => _cancel(response)));
     return response.future;
   }

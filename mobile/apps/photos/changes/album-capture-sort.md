@@ -1,0 +1,1 @@
+- Choose “Newest photo” from the Albums menu to sort by when photos were taken. Choose it again to reverse the order.

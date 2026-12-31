@@ -17,6 +17,7 @@ import "package:photos/models/search/hierarchical/contacts_filter.dart";
 import "package:photos/models/search/hierarchical/face_filter.dart";
 import "package:photos/models/search/hierarchical/file_type_filter.dart";
 import "package:photos/models/search/hierarchical/hierarchical_search_filter.dart";
+import "package:photos/models/search/hierarchical/immich_face_filter.dart";
 import "package:photos/models/search/hierarchical/location_filter.dart";
 import "package:photos/models/search/hierarchical/magic_filter.dart";
 import "package:photos/models/search/hierarchical/only_them_filter.dart";
@@ -26,6 +27,7 @@ import "package:photos/service_locator.dart";
 import "package:photos/services/collections_service.dart";
 import "package:photos/services/contacts/contact_identity_resolver.dart";
 import "package:photos/services/filter/db_filters.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/location_service.dart";
 import "package:photos/services/machine_learning/face_ml/face_filtering/face_filtering_constants.dart";
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
@@ -83,7 +85,7 @@ Future<List<EnteFile>> getFilteredFiles(
   int? hiddenCollectionID,
 }) async {
   final logger = Logger("HierarchicalSearchUtil");
-  final mlDataDB = MLDataDB.instance;
+  late final mlDataDB = MLDataDB.instance;
   late final List<EnteFile> filteredFiles;
   final files = hiddenCollectionID == null
       ? await SearchService.instance.getAllFilesForHierarchicalSearch()
@@ -110,6 +112,20 @@ Future<List<EnteFile>> getFilteredFiles(
         logger.severe("Error in filtering face filter: $e");
       }
     } else if (filter is OnlyThemFilter && filter.matchedUploadedIDs.isEmpty) {
+      final workerFaces = filter.faceFilters.whereType<ImmichFaceFilter>();
+      if (workerFaces.isNotEmpty) {
+        // Keep the worker's IDs out of Ente's on-device face database.
+        final directory = await ImmichPeopleService.instance.read();
+        if (directory != null &&
+            workerFaces.length == filter.faceFilters.length) {
+          filter.matchedUploadedIDs.addAll(
+            directory.people.onlyThesePeople(
+              workerFaces.map((f) => f.person.sourceId).toSet(),
+            ),
+          );
+        }
+        continue;
+      }
       try {
         late Set<int> intersectionOfSelectedFaceFiltersFileIDs;
         final selectedClusterIDs = <String>[];
@@ -276,7 +292,15 @@ Future<void> curateFilters(
           );
     final uploaderFilters = _curateUploaderFilter(files);
     final cameraFilters = _curateCameraFilters(files);
-    final faceFilters = await curateFaceFilters(files);
+    final initial = searchFilterDataProvider.initialGalleryFilter;
+    final nativePeoplePage =
+        initial is FaceFilter && initial is! ImmichFaceFilter;
+    final directory = nativePeoplePage
+        ? null
+        : await ImmichPeopleService.instance.read();
+    final faceFilters = directory == null
+        ? await curateFaceFilters(files)
+        : ImmichFaceFilter.suggestions(directory.people, files);
     final magicFilters = await curateMagicFilters(files, l10n);
     final onlyThemFilter = getOnlyThemFilter(searchFilterDataProvider, l10n);
 

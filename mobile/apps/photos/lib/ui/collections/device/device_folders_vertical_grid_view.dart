@@ -141,10 +141,20 @@ class _DeviceFolderVerticalGridViewBodyState
     );
   }
 
+  @override
+  void didUpdateWidget(DeviceFolderVerticalGridSliver oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sortKey != oldWidget.sortKey &&
+        widget.sortKey == AlbumSortKey.newestPhoto) {
+      _deviceCollectionsFuture = _loadDeviceCollections();
+    }
+  }
+
   Future<List<DeviceCollection>> _loadDeviceCollections() async {
     final userID = Configuration.instance.getUserID();
     final deviceCollections = await FilesDB.instance.getDeviceCollections(
       includeCoverThumbnail: true,
+      includeNewestPhotoTime: widget.sortKey == AlbumSortKey.newestPhoto,
     );
     _cachedDeviceCollections = deviceCollections;
     _cachedUserID = userID;

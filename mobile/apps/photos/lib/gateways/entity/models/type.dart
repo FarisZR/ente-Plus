@@ -5,7 +5,8 @@ enum EntityType {
   unknown,
   smartAlbum,
   memory,
-  libraryShare;
+  libraryShare,
+  immich;
 
   bool get isZipped {
     switch (this) {
@@ -31,6 +32,8 @@ enum EntityType {
         return "memory";
       case EntityType.libraryShare:
         return "library_share";
+      case EntityType.immich:
+        return "immich";
       case EntityType.unknown:
         return "unknown";
     }

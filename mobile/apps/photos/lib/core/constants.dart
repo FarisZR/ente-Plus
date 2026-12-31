@@ -26,8 +26,8 @@ const subGalleryMultiplier = 10;
 
 const String sharedMediaIdentifier = 'ente-shared-media://';
 
-const galleryThumbnailDiskLoadDeferDuration = Duration(milliseconds: 80);
-const galleryThumbnailServerLoadDeferDuration = Duration(milliseconds: 80);
+const galleryThumbnailDiskLoadDeferDuration = Duration(milliseconds: 32);
+const galleryThumbnailServerLoadDeferDuration = Duration(milliseconds: 32);
 const mediaManagementHintDismissDuration = Duration(days: 7);
 const mediaManagementHintDeleteAttemptThreshold = 3;
 

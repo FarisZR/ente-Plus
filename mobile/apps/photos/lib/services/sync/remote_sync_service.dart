@@ -64,7 +64,7 @@ class RemoteSyncService {
   bool _hasCleanupStaleEntry = false;
 
   static const kHasSyncedArchiveKey = "has_synced_archive";
-  // Disabling video backup must not prevent already queued videos from uploading.
+  // Explicit manual uploads bypass automatic video and RAW backup exclusions.
   static const _ignoreBackUpSettingsForIDs_ = "ignoreBackUpSettingsForIDs";
   final String _isFirstRemoteSyncDone = "isFirstRemoteSyncDone";
 
@@ -263,14 +263,21 @@ class RemoteSyncService {
     return _prefs.containsKey(_isFirstRemoteSyncDone);
   }
 
-  Future<bool> whiteListVideoForUpload(EnteFile file) =>
-      whiteListVideosForUpload([file]);
+  Set<String> get manualUploadIDs =>
+      (_prefs.getStringList(_ignoreBackUpSettingsForIDs_) ?? const <String>[])
+          .toSet();
 
-  Future<bool> whiteListVideosForUpload(Iterable<EnteFile> files) async {
-    if (backupSettings.shouldBackupVideos()) return false;
+  bool shouldSkipRawUpload(EnteFile file, Set<String> manualIDs) =>
+      !backupSettings.shouldBackupRawPhotos() &&
+      file.isRawImage &&
+      (file.isUploaded || !manualIDs.contains(file.localID));
+
+  Future<bool> allowManualUploads(Iterable<EnteFile> files) async {
+    final skipVideos = !backupSettings.shouldBackupVideos();
     final requestedIDs = {
       for (final file in files)
-        if (file.fileType == FileType.video && file.localID != null)
+        if (file.localID != null &&
+            ((skipVideos && file.isVideo) || file.isRawImage))
           file.localID!,
     };
     if (requestedIDs.isEmpty) return false;
@@ -283,6 +290,18 @@ class RemoteSyncService {
     return _prefs.setStringList(
       _ignoreBackUpSettingsForIDs_,
       whitelistedIDs.toList(),
+    );
+  }
+
+  Future<void> finishManualUploads(Set<String> completedIDs) async {
+    if (completedIDs.isEmpty) return;
+    // Keep requests made while this sync was running and retry failed uploads.
+    // Once an upload succeeds, a new asset reusing the device ID must not
+    // inherit its exemption from automatic backup settings.
+    final remaining = manualUploadIDs..removeAll(completedIDs);
+    await _prefs.setStringList(
+      _ignoreBackUpSettingsForIDs_,
+      remaining.toList(),
     );
   }
 
@@ -463,6 +482,7 @@ class RemoteSyncService {
         .where((folder) => folder.uploadStrategy == UploadStrategy.ifMissing)
         .length;
     Set<String>? claimedLocalIDs;
+    final rawImageLocalIDs = <String>{};
     bool moreFilesMarkedForBackup = false;
     for (final deviceCollection in deviceCollections) {
       final Set<String> localIDsToSync =
@@ -496,6 +516,11 @@ class RemoteSyncService {
 
       if (backNewPhotosOnly) {
         localIDsToSync.retainAll(newerLocalIDs);
+      }
+      if (!backupSettings.shouldBackupRawPhotos()) {
+        localIDsToSync.removeAll(rawImageLocalIDs);
+        rawImageLocalIDs.addAll(await _db.getRawImageLocalIDs(localIDsToSync));
+        localIDsToSync.removeAll(rawImageLocalIDs);
       }
 
       if (localIDsToSync.isEmpty) {
@@ -697,8 +722,8 @@ class RemoteSyncService {
   }
 
   Future<List<EnteFile>> _getFilesToBeUploaded() async {
-    // Only-new filtering happens while auto-backup mappings are created. Do
-    // not apply it here; this queue also includes manually selected files.
+    // Only-new filtering happens during mapping. Check RAW again here since
+    // this queue can already contain automatic uploads from a previous run.
     final List<EnteFile> originalFiles = await _db.getFilesPendingForUpload();
     if (originalFiles.isEmpty) {
       return originalFiles;
@@ -713,10 +738,13 @@ class RemoteSyncService {
     final List<EnteFile> filesToBeUploaded = [];
     int ignoredForUpload = 0;
     int skippedVideos = 0;
-    final whitelistedIDs =
-        (_prefs.getStringList(_ignoreBackUpSettingsForIDs_) ?? <String>[])
-            .toSet();
+    int skippedRaw = 0;
+    final whitelistedIDs = manualUploadIDs;
     for (var file in originalFiles) {
+      if (shouldSkipRawUpload(file, whitelistedIDs)) {
+        skippedRaw++;
+        continue;
+      }
       if (shouldRemoveVideos &&
           (file.fileType == FileType.video &&
               !whitelistedIDs.contains(file.localID))) {
@@ -729,9 +757,9 @@ class RemoteSyncService {
       }
       filesToBeUploaded.add(file);
     }
-    if (skippedVideos > 0 || ignoredForUpload > 0) {
+    if (skippedVideos > 0 || skippedRaw > 0 || ignoredForUpload > 0) {
       _logger.info(
-        "Skipped $skippedVideos videos and $ignoredForUpload "
+        "Skipped $skippedVideos videos, $skippedRaw RAW photos and $ignoredForUpload "
         "ignored files for upload",
       );
     }
@@ -742,7 +770,10 @@ class RemoteSyncService {
 
   Future<bool> _uploadFiles(List<EnteFile> filesToBeUploaded) async {
     final int ownerID = _config.getUserID()!;
-    final updatedFileIDs = await _db.getUploadedFileIDsToBeUpdated(ownerID);
+    final updatedFileIDs = await _db.getUploadedFileIDsToBeUpdated(
+      ownerID,
+      excludeRawPhotos: !backupSettings.shouldBackupRawPhotos(),
+    );
     if (updatedFileIDs.isNotEmpty) {
       _logger.info("Identified ${updatedFileIDs.length} files for reupload");
     }
@@ -768,6 +799,8 @@ class RemoteSyncService {
       uploadQueue = await _buildBgUploadQueue(filesToBeUploaded);
     }
 
+    final manualIDs = manualUploadIDs;
+    final completedManualIDs = <String>{};
     for (final file in uploadQueue) {
       if (shouldThrottleUpload &&
           futures.length >= kMaximumPermissibleUploadsInThrottledMode) {
@@ -780,7 +813,7 @@ class RemoteSyncService {
             (await _collectionsService.getOrCreateForPath(
               file.deviceFolder ?? 'Unknown Folder',
             )).id;
-        _uploadFile(file, collectionID, futures);
+        _uploadFile(file, collectionID, futures, manualIDs, completedManualIDs);
       } catch (_) {}
     }
 
@@ -809,6 +842,8 @@ class RemoteSyncService {
             fileInCollectionOwnedByUser,
             fileInCollectionOwnedByUser.collectionID!,
             futures,
+            manualIDs,
+            completedManualIDs,
           );
         }
       } catch (_) {}
@@ -828,15 +863,27 @@ class RemoteSyncService {
       // Do nothing
     } on UserCancelledUploadError {
       // Do nothing
+    } finally {
+      await finishManualUploads(completedManualIDs);
     }
 
     return _completedUploads > 0;
   }
 
-  void _uploadFile(EnteFile file, int collectionID, List<Future> futures) {
+  void _uploadFile(
+    EnteFile file,
+    int collectionID,
+    List<Future> futures,
+    Set<String> manualIDs,
+    Set<String> completedManualIDs,
+  ) {
+    // The preference may have changed during network checks or folder lookup.
+    if (shouldSkipRawUpload(file, manualIDs)) return;
     final future = _uploader
         .upload(file, collectionID)
         .then((uploadedFile) {
+          final id = file.localID;
+          if (id != null && manualIDs.contains(id)) completedManualIDs.add(id);
           return _onFileUploaded(uploadedFile);
         })
         .onError((error, stackTrace) {

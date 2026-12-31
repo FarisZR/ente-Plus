@@ -1,10 +1,12 @@
 import "package:material_ui/material_ui.dart";
 import "package:photos/models/search/hierarchical/face_filter.dart";
 import "package:photos/models/search/hierarchical/hierarchical_search_filter.dart";
+import "package:photos/models/search/hierarchical/immich_face_filter.dart";
 import "package:photos/models/search/hierarchical/only_them_filter.dart";
 import "package:photos/ui/viewer/hierarchical_search/chip_widgets/face_filter_chip.dart";
 import "package:photos/ui/viewer/hierarchical_search/chip_widgets/generic_filter_chip.dart";
 import "package:photos/ui/viewer/hierarchical_search/chip_widgets/only_them_filter_chip.dart";
+import "package:photos/ui/viewer/people/immich/immich_widgets.dart";
 
 class HierarchicalFilterChip extends StatelessWidget {
   final HierarchicalSearchFilter filter;
@@ -32,9 +34,13 @@ class HierarchicalFilterChip extends StatelessWidget {
         isApplied: filter.isApplied,
         avatarSize: faceAvatarSize,
         retryKey: filter,
+        avatar: filter is ImmichFaceFilter
+            ? ImmichAvatar(filter.person, filter.faceFile, faceAvatarSize ?? 32)
+            : null,
       );
     }
-    if (filter is OnlyThemFilter) {
+    if (filter is OnlyThemFilter &&
+        filter.faceFilters.whereType<ImmichFaceFilter>().isEmpty) {
       return OnlyThemFilterChip(
         faceFilters: filter.faceFilters,
         apply: apply,

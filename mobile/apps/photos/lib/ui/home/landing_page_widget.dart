@@ -5,6 +5,7 @@ import "package:ente_pure_utils/ente_pure_utils.dart";
 import "package:ente_strings/ente_strings.dart";
 import "package:ente_ui/pages/language_selector_page.dart";
 import "package:flutter/foundation.dart";
+import "package:flutter/services.dart" show appFlavor;
 import 'package:material_ui/material_ui.dart';
 import "package:photos/app.dart";
 import 'package:photos/core/configuration.dart';
@@ -18,6 +19,7 @@ import 'package:photos/ui/components/buttons/button_widget.dart';
 import 'package:photos/ui/components/dialog_widget.dart';
 import 'package:photos/ui/components/models/button_type.dart';
 import 'package:photos/ui/payment/subscription.dart';
+import "package:photos/ui/settings/developer_settings_page.dart";
 import "package:photos/ui/settings/developer_settings_tap_area.dart";
 import "package:photos/ui/settings/developer_settings_widget.dart";
 import "package:rive/rive.dart" as rive;
@@ -161,7 +163,24 @@ class _LandingPageWidgetState extends State<LandingPageWidget> {
                           ),
                         ),
                       ),
-                      const SizedBox(height: Spacing.xxl),
+                      if (appFlavor == "plus")
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: Colors.white,
+                          ),
+                          icon: const Icon(Icons.dns_outlined, size: 18),
+                          label: Text(context.strings.serverEndpoint),
+                          onPressed: () async {
+                            await Navigator.of(context).push(
+                              MaterialPageRoute<void>(
+                                builder: (_) => const DeveloperSettingsPage(),
+                              ),
+                            );
+                            if (mounted) setState(() {});
+                          },
+                        )
+                      else
+                        const SizedBox(height: Spacing.xxl),
                       const DeveloperSettingsWidget(),
                     ],
                   ),

@@ -13,11 +13,13 @@ import "package:photos/events/notification_event.dart";
 import "package:photos/events/tab_changed_event.dart";
 import "package:photos/models/home_tab.dart";
 import "package:photos/service_locator.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/machine_learning/ml_indexing_runtime.dart";
 import "package:photos/services/machine_learning/ml_model_download_service.dart";
 import "package:photos/services/machine_learning/ml_run_control.dart";
 import "package:photos/services/machine_learning/ml_service.dart";
 import "package:photos/services/wake_lock_service.dart";
+import "package:photos/ui/settings/ml/immich_indexing_setting.dart";
 import "package:photos/ui/settings/ml/ml_consent_sheet.dart";
 import "package:photos/ui/settings/ml/ml_user_dev_screen.dart";
 import "package:photos/utils/email_util.dart";
@@ -175,12 +177,19 @@ class _MachineLearningSettingsPageState
       title: context.strings.machineLearning,
       onTitleTap: _handleEnabledTitleTap,
       children: [
-        Text(
-          context.strings.mlIndexingDescription,
-          textAlign: TextAlign.left,
-          style: TextStyles.mini.copyWith(color: colors.textLight),
-        ),
-        const SizedBox(height: 20),
+        // The default copy promises automatic cross-device sync. In
+        // worker mode the switch below explains the local-only exception.
+        if (isLocalGalleryMode ||
+            !localSettings.isMLLocalIndexingEnabled ||
+            !localSettings.pauseNativeFaces ||
+            !ImmichPeopleService.instance.hasLocalIndex) ...[
+          Text(
+            context.strings.mlIndexingDescription,
+            textAlign: TextAlign.left,
+            style: TextStyles.mini.copyWith(color: colors.textLight),
+          ),
+          const SizedBox(height: 20),
+        ],
         _getMlSettings(context),
         const SizedBox(height: 16),
       ],
@@ -352,6 +361,17 @@ class _MachineLearningSettingsPageState
             },
           ),
         ),
+        if (!isLocalGalleryMode && localSettings.isMLLocalIndexingEnabled)
+          ImmichIndexingSetting(
+            people: ImmichPeopleService.instance,
+            settings: localSettings,
+            onChanged: () {
+              MLService.instance.stopActiveRun(MlStopReason.manual);
+              unawaited(MLService.instance.runAllML(force: true));
+              Bus.instance.fire(NotificationEvent());
+              if (mounted) setState(() {});
+            },
+          ),
         const SizedBox(height: 12),
         _showsStatus
             ? MLStatusWidget(showDecryptionWarning: _mlDecryptionRecordsReady)

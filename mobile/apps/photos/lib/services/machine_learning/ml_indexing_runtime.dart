@@ -37,7 +37,8 @@ class MLIndexingRuntime {
   int _freeSlots = _maxAnalysesInFlight;
   Timer? _idleReleaseTimer;
   _RuntimeArgs? _runtimeArgs;
-  ({String assetsDir, bool preparePets, bool useLiteRt})? _initializedRuntime;
+  ({String assetsDir, bool preparePets, bool useLiteRt, bool runFaces})?
+  _initializedRuntime;
   final Set<int> _runtimeFlagCombinations = {};
 
   bool shouldPauseIndexingAndClustering = false;
@@ -94,7 +95,7 @@ class MLIndexingRuntime {
     }
   }
 
-  Future<void> prepareRustRuntime() {
+  Future<void> prepareRustRuntime({required bool runFaces}) {
     return _runInSlots(_maxAnalysesInFlight, () async {
       _runtimeFlagCombinations.clear();
       final runtimeArgs = await _buildRuntimeArgs();
@@ -104,13 +105,14 @@ class MLIndexingRuntime {
       final runtime = (
         assetsDir: runtimeArgs.assetsDir,
         preparePets: runtimeArgs.preparePets,
+        runFaces: runFaces,
         useLiteRt: runtimeArgs.useLiteRt,
       );
       if (_initializedRuntime != runtime) {
         try {
           await rust_ml.initMlRuntime(
             assetsDir: runtimeArgs.assetsDir,
-            runFaces: true,
+            runFaces: runFaces,
             runClip: true,
             runPets: runtimeArgs.preparePets,
             useLitert: runtimeArgs.useLiteRt,

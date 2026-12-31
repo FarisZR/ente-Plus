@@ -1,4 +1,3 @@
-import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:logging/logging.dart';
 import 'package:photo_manager/photo_manager.dart';
@@ -412,6 +411,7 @@ extension DeviceFiles on FilesDB {
 
   Future<List<DeviceCollection>> getDeviceCollections({
     bool includeCoverThumbnail = false,
+    bool includeNewestPhotoTime = false,
   }) async {
     debugPrint(
       "Fetching DeviceCollections From DB with thumbnail = "
@@ -419,14 +419,31 @@ extension DeviceFiles on FilesDB {
     );
     try {
       final db = await sqliteAsyncDB;
-      final coverFiles = <EnteFile>[];
+      final newestTimes = <String, int?>{};
+      if (includeNewestPhotoTime) {
+        // MediaStore covers can be based on modification date. Folder order
+        // must use the newest capture among all members, independent of cover.
+        final time = await ordersByLocalDateTime()
+            ? 'COALESCE(f.local_datetime, f.creation_time)'
+            : 'f.creation_time';
+        final rows = await db.getAll('''
+          SELECT df.path_id, MAX($time) AS newest_time
+          FROM device_files df JOIN files f ON f.local_id = df.id
+          GROUP BY df.path_id
+        ''');
+        for (final row in rows) {
+          newestTimes[row['path_id'] as String] = row['newest_time'] as int?;
+        }
+      }
+      final coverFiles = <String, EnteFile>{};
       if (includeCoverThumbnail) {
         final fileRows = await db.getAll(
           '''SELECT * FROM FILES where local_id in (select cover_id from device_collections) group by local_id;
           ''',
         );
-        final files = convertToFiles(fileRows);
-        coverFiles.addAll(files);
+        for (final file in convertToFiles(fileRows)) {
+          coverFiles[file.localID!] = file;
+        }
       }
       final deviceCollectionRows = await db.getAll(
         '''SELECT * from device_collections''',
@@ -440,13 +457,12 @@ extension DeviceFiles on FilesDB {
           collectionID: (row["collection_id"] ?? -1) as int,
           coverId: row["cover_id"] as String?,
           modifiedAt: (row["modified_at"] ?? 0) as int,
+          newestPhotoTime: newestTimes[row["id"]],
           shouldBackup: (row["should_backup"] ?? _sqlBoolFalse) == _sqlBoolTrue,
           uploadStrategy: getUploadType((row["upload_strategy"] ?? 0) as int),
         );
         if (includeCoverThumbnail) {
-          deviceCollection.thumbnail = coverFiles.firstWhereOrNull(
-            (element) => element.localID == deviceCollection.coverId,
-          );
+          deviceCollection.thumbnail = coverFiles[deviceCollection.coverId];
           if (deviceCollection.thumbnail == null) {
             final EnteFile? result = await getDeviceCollectionThumbnail(
               deviceCollection.id,

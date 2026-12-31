@@ -11,6 +11,7 @@ import "package:photos/ui/settings/about/about_us_page.dart";
 import "package:photos/ui/settings/account/account_settings_page.dart";
 import "package:photos/ui/settings/appearance/appearance_settings_page.dart";
 import "package:photos/ui/settings/backup/backup_settings_page.dart";
+import "package:photos/ui/settings/backup/backup_settings_screen.dart";
 import "package:photos/ui/settings/backup/backup_status_screen.dart";
 import "package:photos/ui/settings/backup/free_space_options.dart";
 import "package:photos/ui/settings/gallery_settings_screen.dart";
@@ -135,16 +136,16 @@ class SettingsSearchRegistry {
           subtitle: l10n.backup,
           sectionPath: l10n.backup,
           icon: HugeIcons.strokeRoundedSettings01,
-          routeBuilder: (_) => const BackupSettingsPage(),
+          routeBuilder: (_) => const BackupSettingsScreen(),
           isSubPage: true,
-          keywords: ["mobile data", "videos", "only new", "resumable"],
+          keywords: ["mobile data", "videos", "raw", "only new", "resumable"],
         ),
         SettingsSearchItem(
           title: l10n.backupOverMobileData,
           subtitle: l10n.backupSettings,
           sectionPath: "${l10n.backup} > ${l10n.backupSettings}",
           icon: HugeIcons.strokeRoundedSettings01,
-          routeBuilder: (_) => const BackupSettingsPage(),
+          routeBuilder: (_) => const BackupSettingsScreen(),
           isSubPage: true,
           keywords: ["mobile data", "cellular", "network"],
         ),
@@ -153,16 +154,25 @@ class SettingsSearchRegistry {
           subtitle: l10n.backupSettings,
           sectionPath: "${l10n.backup} > ${l10n.backupSettings}",
           icon: HugeIcons.strokeRoundedVideoCameraAi,
-          routeBuilder: (_) => const BackupSettingsPage(),
+          routeBuilder: (_) => const BackupSettingsScreen(),
           isSubPage: true,
           keywords: ["videos", "movies", "backup video"],
+        ),
+        SettingsSearchItem(
+          title: l10n.backupRawPhotos,
+          subtitle: l10n.backupSettings,
+          sectionPath: "${l10n.backup} > ${l10n.backupSettings}",
+          icon: HugeIcons.strokeRoundedImage02,
+          routeBuilder: (_) => const BackupSettingsScreen(),
+          isSubPage: true,
+          keywords: ["raw", "dng", "backup raw", "raw photos"],
         ),
         SettingsSearchItem(
           title: l10n.backupOnlyNewPhotos,
           subtitle: l10n.backupSettings,
           sectionPath: "${l10n.backup} > ${l10n.backupSettings}",
           icon: HugeIcons.strokeRoundedSettings01,
-          routeBuilder: (_) => const BackupSettingsPage(),
+          routeBuilder: (_) => const BackupSettingsScreen(),
           isSubPage: true,
           keywords: ["only new", "new photos", "since now"],
         ),
@@ -172,7 +182,7 @@ class SettingsSearchRegistry {
             subtitle: l10n.backupSettings,
             sectionPath: "${l10n.backup} > ${l10n.backupSettings}",
             icon: HugeIcons.strokeRoundedCloudUpload,
-            routeBuilder: (_) => const BackupSettingsPage(),
+            routeBuilder: (_) => const BackupSettingsScreen(),
             isSubPage: true,
             keywords: ["resumable", "multipart", "uploads"],
           ),
@@ -370,6 +380,18 @@ class SettingsSearchRegistry {
       ),
     );
 
+    items.add(
+      SettingsSearchItem(
+        title: l10n.hideRawPhotos,
+        subtitle: l10n.gallery,
+        sectionPath: "${l10n.appearance} > ${l10n.gallery}",
+        icon: HugeIcons.strokeRoundedImage01,
+        routeBuilder: (_) =>
+            const GallerySettingsScreen(fromGalleryLayoutSettingsCTA: false),
+        isSubPage: true,
+        keywords: ["raw", "dng", "hide"],
+      ),
+    );
     if (!isLocalGallery) {
       items.add(
         SettingsSearchItem(
@@ -806,7 +828,7 @@ class SettingsSearchRegistry {
       if (hasLoggedIn && !isLocalGallery)
         SettingsSearchSuggestion(
           title: l10n.backupSettings,
-          routeBuilder: (_) => const BackupSettingsPage(),
+          routeBuilder: (_) => const BackupSettingsScreen(),
         ),
     ];
   }
