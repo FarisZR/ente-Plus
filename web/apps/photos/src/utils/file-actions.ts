@@ -21,7 +21,8 @@ export type FileContextAction =
     | "addToAlbum"
     | "moveToAlbum"
     | "removeFromAlbum"
-    | "addPerson";
+    | "addPerson"
+    | "removeFromPerson";
 
 interface FileActionContext {
     barMode?: GalleryBarMode;
@@ -30,6 +31,7 @@ interface FileActionContext {
     hasOwnFiles: boolean;
     hasOnlyOwnFiles: boolean;
     showAddPerson: boolean;
+    showRemoveFromPerson?: boolean;
     showEditLocation: boolean;
 }
 
@@ -60,6 +62,13 @@ export function getAvailableFileActions(
 
     if (showAddPerson && collectionSummary?.id !== PseudoCollectionID.trash) {
         insertAddPersonBeforeModifications(actions);
+    }
+    if (
+        context.showRemoveFromPerson &&
+        barMode === "people" &&
+        !isInSearchMode
+    ) {
+        actions.unshift("removeFromPerson");
     }
 
     return hasOwnFiles

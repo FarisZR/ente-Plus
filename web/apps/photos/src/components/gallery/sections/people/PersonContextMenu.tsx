@@ -29,6 +29,7 @@ import type { Person } from "ente-new/photos/services/ml/people";
 import { t } from "i18next";
 import React from "react";
 import { AddPersonDialog, SuggestionsDialog } from "./PeopleHeader";
+import { useImmichActions } from "./use-immich-actions";
 
 interface PersonContextMenuProps {
     open: boolean;
@@ -57,6 +58,7 @@ export const PersonContextMenu: React.FC<PersonContextMenuProps> = ({
     onClearSelection,
 }) => {
     const { showMiniDialog } = useBaseContext();
+    const immich = useImmichActions(person, people);
 
     const { show: showNameInput, props: nameInputVisibilityProps } =
         useModalVisibility();
@@ -103,6 +105,8 @@ export const PersonContextMenu: React.FC<PersonContextMenuProps> = ({
                 onClick: () => onClearSelection?.(),
             },
         );
+    } else if (person.type == "immich") {
+        actions.push(...immich.actions);
     } else if (person.type == "cgroup") {
         const cgroup = person.cgroup;
         actions.push(
@@ -206,7 +210,9 @@ export const PersonContextMenu: React.FC<PersonContextMenuProps> = ({
                 ))}
             </ContextMenu>
 
-            {person.type == "cgroup" ? (
+            {person.type == "immich" ? (
+                immich.dialogs
+            ) : person.type == "cgroup" ? (
                 <>
                     <SingleInputDialog
                         {...nameInputVisibilityProps}

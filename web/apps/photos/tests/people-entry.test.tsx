@@ -25,12 +25,13 @@ beforeEach(() => {
     vi.clearAllMocks();
 });
 
-const entry = () => {
+const entry = (isSynced = false) => {
     const navigate = vi.fn();
     let result: ReturnType<typeof usePeopleEntry>;
     const Harness = () => {
         result = usePeopleEntry({
             isCurrentDestination: false,
+            isSynced,
             onUnavailable: vi.fn(),
             onNavigate: navigate,
         });
@@ -39,6 +40,15 @@ const entry = () => {
     renderToStaticMarkup(<Harness />);
     return { ...result!, navigate };
 };
+
+test("synced People work with desktop ML disabled", () => {
+    const controller = entry(true);
+    const reset = vi.fn();
+    expect(controller.showPeople(reset)).toBe(true);
+    expect(consent.show).not.toHaveBeenCalled();
+    expect(reset).toHaveBeenCalledOnce();
+    expect(controller.navigate).toHaveBeenCalledOnce();
+});
 
 test("defers navigation and search reset until consent succeeds", () => {
     const controller = entry();

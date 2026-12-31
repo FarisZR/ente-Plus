@@ -120,9 +120,10 @@ export const AssignPersonDialog: React.FC<AssignPersonDialogProps> = ({
                                 TileComponent={CollectionDialogTileCover}
                                 coverFile={person.displayFaceFile}
                                 coverFaceID={person.displayFaceID}
+                                avatarURL={person.avatarURL}
                             />
                             <Typography component="span" noWrap sx={nameSx}>
-                                {person.name ?? ""}
+                                {person.name ?? t("unnamed_person")}
                             </Typography>
                         </CollectionDialogTileButton>
                     ))}

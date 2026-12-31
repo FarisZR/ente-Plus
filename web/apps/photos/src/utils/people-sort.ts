@@ -55,4 +55,6 @@ const personComparator =
     };
 
 const personSectionRank = (person: Person) =>
-    person.type === "cgroup" ? 0 : 1;
+    person.type === "cgroup" || (person.type === "immich" && person.name)
+        ? 0
+        : 1;

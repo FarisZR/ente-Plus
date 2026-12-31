@@ -39,7 +39,16 @@ vi.mock("../src/components/gallery/sections/cleanup/DuplicatesView", () => ({
 vi.mock("../src/components/gallery/sections/cleanup/LargeFilesView", () => ({
     LargeFilesView: () => null,
 }));
-vi.mock("ente-new/photos/services/ml", () => ({ isMLSupported: false }));
+const synced = vi.hoisted(() => vi.fn<() => unknown>());
+vi.mock("ente-new/photos/services/ml", () => ({
+    isMLSupported: false,
+    peopleStateSnapshot: synced,
+}));
+
+test("the browser rail offers People when the synced index is available", () => {
+    synced.mockReturnValueOnce({ immich: {} });
+    expect(sectionDefinition("people").rail?.available?.()).toBe(true);
+});
 
 const fixtureID = "fixture" as GallerySectionID;
 const registry = gallerySections as Record<string, GallerySectionDefinition>;

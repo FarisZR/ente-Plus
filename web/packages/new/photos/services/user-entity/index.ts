@@ -26,7 +26,7 @@ import {
     userEntityDiff,
 } from "./remote";
 
-export type EntityType = "location" | "cgroup";
+export type EntityType = "location" | "cgroup" | "immich";
 
 const RemoteLocationTagData = z.looseObject({
     name: z.string(),
@@ -74,15 +74,23 @@ export const savedCGroups = (): Promise<CGroup[]> =>
         es.map((e) => ({ ...e, data: RemoteCGroupData.parse(e.data) })),
     );
 
-export const pullUserEntities = async (type: EntityType, masterKey: string) => {
-    const entityKey = await getOrCreateEntityKey(type, masterKey);
+// Return the new cache only if a diff was applied.
+export const pullUserEntities = async (
+    type: EntityType,
+    masterKey: string,
+    signal?: AbortSignal,
+) => {
+    const entityKey = await getOrCreateEntityKey(type, masterKey, signal);
+    if (!entityKey) return undefined;
 
     let sinceTime = (await savedLatestUpdatedAt(type)) ?? 0;
+    let entityByID: Map<string, LocalUserEntity> | undefined;
     while (true) {
+        signal?.throwIfAborted();
         const diff = await userEntityDiff(type, sinceTime, entityKey);
         if (diff.length == 0) break;
 
-        const entityByID = new Map(
+        entityByID ??= new Map(
             (await savedEntities(type)).map((e) => [e.id, e]),
         );
 
@@ -98,13 +106,15 @@ export const pullUserEntities = async (type: EntityType, masterKey: string) => {
             sinceTime = Math.max(sinceTime, updatedAt);
         }
 
+        signal?.throwIfAborted();
         await saveEntities(type, [...entityByID.values()]);
+        signal?.throwIfAborted();
         await saveLatestUpdatedAt(type, sinceTime);
     }
+    return entityByID && [...entityByID.values()];
 };
 
-// Location encrypts JSON; cgroup encrypts gzipped JSON.
-const isGzipped = (type: EntityType) => type == "cgroup";
+const isGzipped = (type: EntityType) => type != "location";
 
 export const addUserEntity = async (
     type: EntityType,
@@ -122,6 +132,7 @@ const encryptedUserEntityData = async (
     masterKey: string,
 ) => {
     const entityKey = await getOrCreateEntityKey(type, masterKey);
+    if (!entityKey) throw new Error("Missing user entity key");
 
     const json = JSON.stringify(data);
     const bytes = isGzipped(type)
@@ -143,7 +154,11 @@ export const updateOrCreateUserEntities = async (
         ),
     );
 
-const getOrCreateEntityKey = async (type: EntityType, masterKey: string) => {
+const getOrCreateEntityKey = async (
+    type: EntityType,
+    masterKey: string,
+    signal?: AbortSignal,
+) => {
     const saved = await savedRemoteUserEntityKey(type);
     if (saved) return decryptEntityKey(saved, masterKey);
 
@@ -152,9 +167,14 @@ const getOrCreateEntityKey = async (type: EntityType, masterKey: string) => {
         // Decrypt before caching so malformed remote data cannot poison local
         // state.
         const result = await decryptEntityKey(existing, masterKey);
+        signal?.throwIfAborted();
         await saveRemoteUserEntityKey(type, existing);
         return result;
     }
+
+    // Only the trusted worker creates this key. An ordinary Ente account must
+    // never opt in simply because a client checked for a new index.
+    if (type == "immich") return undefined;
 
     // As a sanity check, generate the key but immediately encrypt it as if it
     // were fetched from remote and then try to decrypt it before doing anything

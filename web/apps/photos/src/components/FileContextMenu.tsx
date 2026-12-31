@@ -14,6 +14,7 @@ import {
     Time04Icon,
     Unarchive03Icon,
     UserAdd02Icon,
+    UserRemove02Icon,
     ViewIcon,
     ViewOffSlashIcon,
 } from "@hugeicons/core-free-icons";
@@ -72,6 +73,10 @@ const actionConfigs: Record<FileContextAction, ActionConfig> = {
     moveToAlbum: { label: "move", Icon: hugeIcon(ArrowRight02Icon) },
     removeFromAlbum: { label: "remove", Icon: hugeIcon(RemoveCircleIcon) },
     addPerson: { label: "add_a_person", Icon: hugeIcon(UserAdd02Icon) },
+    removeFromPerson: {
+        label: "remove_from_person",
+        Icon: hugeIcon(UserRemove02Icon),
+    },
 };
 
 export const FileContextMenu: React.FC<FileContextMenuProps> = memo(

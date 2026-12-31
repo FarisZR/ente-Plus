@@ -6,10 +6,12 @@ import { useCallback, useEffect, useRef, type ComponentProps } from "react";
 
 export const usePeopleEntry = ({
     isCurrentDestination,
+    isSynced,
     onUnavailable,
     onNavigate,
 }: {
     isCurrentDestination: boolean;
+    isSynced?: boolean;
     onUnavailable: () => void;
     onNavigate: () => void;
 }) => {
@@ -17,12 +19,12 @@ export const usePeopleEntry = ({
     const { show: showConsent, props: consentProps } = useModalVisibility();
     const pendingSearchReset = useRef<(() => void) | undefined>(undefined);
     useEffect(() => {
-        if (isCurrentDestination && mlStatus?.phase == "disabled")
+        if (isCurrentDestination && !isSynced && mlStatus?.phase == "disabled")
             onUnavailable();
-    }, [isCurrentDestination, mlStatus?.phase, onUnavailable]);
+    }, [isCurrentDestination, isSynced, mlStatus?.phase, onUnavailable]);
     const showPeople = useCallback(
         (resetSearch?: () => void) => {
-            if (!isMLEnabled()) {
+            if (!isSynced && !isMLEnabled()) {
                 pendingSearchReset.current = resetSearch;
                 showConsent();
                 return false;
@@ -31,7 +33,7 @@ export const usePeopleEntry = ({
             onNavigate();
             return true;
         },
-        [showConsent, onNavigate],
+        [showConsent, onNavigate, isSynced],
     );
     const dialogProps: ComponentProps<typeof PeopleConsentDialog> = {
         ...consentProps,

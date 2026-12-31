@@ -152,6 +152,7 @@ export interface FileListProps {
         meta?: { isEphemeralSingleSelection: boolean },
     ) => void;
     showAddPersonAction?: boolean;
+    showRemoveFromPersonAction?: boolean;
     showEditLocationAction?: boolean;
     onContextMenuOpenChange?: (open: boolean) => void;
     suppressSelectionUI?: boolean;
@@ -205,6 +206,7 @@ export const FileList: React.FC<FileListProps> = ({
     collectionSummary,
     onContextMenuAction,
     showAddPersonAction,
+    showRemoveFromPersonAction,
     showEditLocationAction,
     onContextMenuOpenChange,
     suppressSelectionUI = false,
@@ -638,6 +640,7 @@ export const FileList: React.FC<FileListProps> = ({
             hasOwnFiles,
             hasOnlyOwnFiles,
             showAddPerson: !!showAddPersonAction,
+            showRemoveFromPerson: !!showRemoveFromPersonAction,
             showEditLocation: !!showEditLocationAction && hasOnlyOwnFiles,
         });
         if (!actions.includes("favorite")) return actions;
@@ -659,6 +662,7 @@ export const FileList: React.FC<FileListProps> = ({
         modePlus,
         collectionSummary,
         showAddPersonAction,
+        showRemoveFromPersonAction,
         showEditLocationAction,
         favoriteFileIDs,
         user?.id,

@@ -16,6 +16,8 @@ interface ItemCardProps {
     coverFile?: EnteFile | undefined;
     // This face must belong to coverFile.
     coverFaceID?: string | undefined;
+    // A validated, locally decrypted crop from the synced people index.
+    avatarURL?: string;
     // The downloader uses this to adjust thumbnail priority.
     isScrolling?: boolean;
     onClick?: () => void;
@@ -25,25 +27,39 @@ export const ItemCard: React.FC<React.PropsWithChildren<ItemCardProps>> = ({
     TileComponent,
     coverFile,
     coverFaceID,
+    avatarURL,
     isScrolling,
     onClick,
     children,
 }) => {
-    const [coverImageURL, setCoverImageURL] = useState<string | undefined>();
+    const [loaded, setLoaded] = useState<{
+        fileID: number;
+        faceID?: string;
+        url: string;
+    }>();
+    // A virtual row can be reused as soon as its previous cover is hidden.
+    const coverImageURL =
+        coverFile &&
+        (avatarURL ??
+            (loaded?.fileID === coverFile.id && loaded.faceID === coverFaceID
+                ? loaded.url
+                : undefined));
 
     useEffect(() => {
-        if (!coverFile) return undefined;
+        if (!coverFile || avatarURL) return undefined;
 
         let didCancel = false;
+        const onLoaded = (url: string | undefined) => {
+            if (url && !didCancel)
+                setLoaded({ fileID: coverFile.id, faceID: coverFaceID, url });
+        };
 
         if (coverFaceID) {
-            void faceCrop(coverFaceID, coverFile).then(
-                (url) => !didCancel && setCoverImageURL(url),
-            );
+            void faceCrop(coverFaceID, coverFile).then(onLoaded);
         } else {
             void downloadManager
                 .renderableThumbnailURL(coverFile, isScrolling)
-                .then((url) => !didCancel && setCoverImageURL(url))
+                .then(onLoaded)
                 .catch((e: unknown) => {
                     log.warn("Failed to fetch thumbnail", e);
                 });
@@ -52,11 +68,11 @@ export const ItemCard: React.FC<React.PropsWithChildren<ItemCardProps>> = ({
         return () => {
             didCancel = true;
         };
-    }, [coverFile, coverFaceID, isScrolling]);
+    }, [coverFile, coverFaceID, avatarURL, isScrolling]);
 
     return (
         <TileComponent {...{ onClick }}>
-            {coverFile?.metadata.hasStaticThumbnail ? (
+            {coverFile?.metadata.hasStaticThumbnail && !avatarURL ? (
                 <StaticThumbnail fileType={coverFile.metadata.fileType} />
             ) : coverImageURL ? (
                 <img src={coverImageURL} />

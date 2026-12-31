@@ -388,6 +388,7 @@ const FaceStrip = ({
                         loadPortraits ? person.displayFaceFile : undefined
                     }
                     coverFaceID={person.displayFaceID}
+                    avatarURL={person.avatarURL}
                 />
             ))}
         </Box>

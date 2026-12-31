@@ -1,0 +1,17 @@
+**
+!web/
+!web/**
+!rust/
+!rust/**
+**/node_modules
+**/.next*
+**/next-env.d.ts
+**/*.tsbuildinfo
+**/.env*.local
+**/.auth
+**/playwright-report
+**/test-results
+**/dist
+**/out
+rust/target
+web/packages/wasm/*/pkg

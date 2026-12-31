@@ -373,11 +373,11 @@ interface SearchCategoryProps {
     };
 }
 
-const searchTabs = searchCategories.filter(
-    (category) => isDesktop || category !== "people",
-);
-
 function SearchMenu(props: MenuProps<SearchOption, false>) {
+    const synced = usePeopleStateSnapshot()?.immich;
+    const searchTabs = searchCategories.filter(
+        (category) => isDesktop || synced || category !== "people",
+    );
     const {
         searchCategory: { category, setCategory },
     } = props.selectProps as typeof props.selectProps & SearchCategoryProps;
@@ -701,7 +701,8 @@ const EmptyState: React.FC<{
     onSelectPeople: () => void;
 }> = ({ onSelectPeople, onSelectPerson }) => {
     const mlStatus = useMLStatusSnapshot();
-    const people = usePeopleStateSnapshot()?.visiblePeople;
+    const peopleState = usePeopleStateSnapshot();
+    const people = peopleState?.visiblePeople;
     const vpStatus = useHLSGenerationStatusSnapshot();
 
     let label: string | undefined;
@@ -728,7 +729,9 @@ const EmptyState: React.FC<{
     }
 
     const hasPeople =
-        mlStatus?.phase != "disabled" && people && people.length > 0;
+        (peopleState?.immich || mlStatus?.phase != "disabled") &&
+        people &&
+        people.length > 0;
     if (!hasPeople && !label) return null;
 
     return (
@@ -764,7 +767,14 @@ const Option: React.FC<OptionProps<SearchOption, false>> = (props) => (
 
 const OptionContents = ({ data: option }: { data: SearchOption }) => {
     const { suggestion, fileCount, previewFiles } = option;
-    const person = suggestion.type === "person" ? suggestion.person : undefined;
+    const synced = usePeopleStateSnapshot()?.immich;
+    const person =
+        suggestion.type === "person"
+            ? synced
+                ? synced.byID.get(suggestion.person.id)
+                : suggestion.person
+            : undefined;
+    if (suggestion.type === "person" && !person?.name) return null;
     const hasCover = suggestion.type === "collection" || !!person;
     const coverFile = person?.displayFaceFile ?? previewFiles[0];
 
@@ -798,6 +808,7 @@ const OptionContents = ({ data: option }: { data: SearchOption }) => {
                         TileComponent={ResultCover}
                         coverFile={coverFile}
                         coverFaceID={person?.displayFaceID}
+                        avatarURL={person?.avatarURL}
                     />
                 </Box>
             ) : (

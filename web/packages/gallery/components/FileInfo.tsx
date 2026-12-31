@@ -158,6 +158,12 @@ export const FileInfo: React.FC<FileInfoProps> = ({
     );
 
     const manuallyAssignedPeople = useMemo(() => {
+        // Only this panel needs a reverse lookup. Avoid allocating a separate
+        // list for every file in the library on each sync.
+        if (peopleState?.immich)
+            return open
+                ? peopleState.people.filter((p) => p.fileIDs.includes(file.id))
+                : [];
         if (!isMLEnabled()) return [];
 
         const detectedPersonIDs = new Set(
@@ -169,7 +175,7 @@ export const FileInfo: React.FC<FileInfoProps> = ({
                 p.cgroup.data.manuallyAssigned.includes(file.id) &&
                 !detectedPersonIDs.has(p.id),
         );
-    }, [peopleState, file.id, annotatedFaces]);
+    }, [peopleState, file.id, annotatedFaces, open]);
 
     const canAddPerson = isMLEnabled() && assignablePeople.length > 0;
 
@@ -180,7 +186,7 @@ export const FileInfo: React.FC<FileInfoProps> = ({
     const annotatedExif = useMemo(() => annotateExif(exif), [exif]);
 
     useEffect(() => {
-        if (!isMLEnabled()) return undefined;
+        if (peopleState?.immich || !isMLEnabled()) return undefined;
 
         // Naming a face does not change file identity; reopening must refetch it.
         if (!open) return undefined;
@@ -422,15 +428,19 @@ export const FileInfo: React.FC<FileInfoProps> = ({
                         )
                     }
                 />
-                {isMLEnabled() &&
-                    (annotatedFaces.length > 0 ||
+                {(peopleState?.immich || isMLEnabled()) &&
+                    ((!peopleState?.immich && annotatedFaces.length > 0) ||
                         manuallyAssignedPeople.length > 0 ||
                         canAddPerson) && (
                         <FileInfoSection title={t("people")}>
                             <FileInfoPeople>
                                 <FilePeopleList
                                     file={file}
-                                    annotatedFaceIDs={annotatedFaces}
+                                    annotatedFaceIDs={
+                                        peopleState?.immich
+                                            ? []
+                                            : annotatedFaces
+                                    }
                                     onSelectFace={handleSelectFace}
                                     manuallyAssignedPeople={
                                         manuallyAssignedPeople

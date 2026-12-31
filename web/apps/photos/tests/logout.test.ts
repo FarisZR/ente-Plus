@@ -68,6 +68,7 @@ vi.mock("ente-new/photos/services/app-lock", () => ({
 }));
 vi.mock("ente-new/photos/services/ml", () => ({
     terminateMLWorker,
+    immichPeople: () => ({ stop: vi.fn() }),
     logoutML: vi.fn(),
 }));
 vi.mock("ente-new/photos/services/collection", () => ({

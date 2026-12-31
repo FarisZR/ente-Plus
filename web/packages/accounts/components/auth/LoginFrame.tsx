@@ -1,4 +1,6 @@
-import { styled } from "@mui/material";
+import { Button, styled } from "@mui/material";
+import { appName, isDesktop } from "ente-base/app";
+import { t } from "i18next";
 import React, { useRef, useState } from "react";
 import { DevSettingsDialog } from "./DevSettingsDialog";
 
@@ -43,6 +45,14 @@ export function LoginFrame({
     return (
         <Root onClick={handleBackgroundClick}>
             {children}
+            {isDesktop && appName === "photos" && (
+                <Button
+                    onClick={() => setShowDevSettings(true)}
+                    sx={{ alignSelf: "center", mb: 2 }}
+                >
+                    {t("server_endpoint")}
+                </Button>
+            )}
             <DevSettingsDialog open={showDevSettings} onClose={handleClose} />
         </Root>
     );

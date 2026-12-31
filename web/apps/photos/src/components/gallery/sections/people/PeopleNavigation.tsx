@@ -243,6 +243,7 @@ const PersonCard: React.FC<PersonCardProps> = ({
                 TileComponent={BarThumbnail}
                 coverFile={person.displayFaceFile}
                 coverFaceID={person.displayFaceID}
+                avatarURL={person.avatarURL}
             />
         </Box>
         <CardText>{person.name || t("unnamed_person")}</CardText>

@@ -22,6 +22,7 @@ import { useBaseContext } from "ente-base/context";
 import { ItemCard } from "ente-new/photos/components/Tiles";
 import { UnstyledButton } from "ente-new/photos/components/UnstyledButton";
 import { thumbnailGridPadding } from "ente-new/photos/components/utils/thumbnail-grid-layout";
+import type { ImmichCorrection } from "ente-new/photos/services/immich/people";
 import { ignorePeople } from "ente-new/photos/services/ml";
 import type { Person } from "ente-new/photos/services/ml/people";
 import { t } from "i18next";
@@ -36,16 +37,19 @@ import AutoSizer from "react-virtualized-auto-sizer";
 import { VariableSizeList, type ListChildComponentProps } from "react-window";
 import { PeopleEmptyState } from "../..";
 import { usePhotosNavigation } from "../../navigation/PhotosNavigationContext";
+import { MergeSelectedPeople, PeopleCorrections } from "./ImmichActions";
 import { PersonContextMenu } from "./PersonContextMenu";
 
 export const PeopleOverview = ({
     people,
     allPeople,
+    corrections,
     peopleSortBy,
     isFirstLoad,
 }: {
     people: Person[];
     allPeople: Person[];
+    corrections?: ImmichCorrection[];
     peopleSortBy: PeopleSortBy;
     isFirstLoad: boolean;
 }) => {
@@ -289,6 +293,9 @@ export const PeopleOverview = ({
                                 })}
                     </Typography>
                 </Stack>
+                {!!corrections?.length && !selectedIDs.size && (
+                    <PeopleCorrections corrections={corrections} />
+                )}
                 {selectedIDs.size > 0 && (
                     <Stack
                         direction="row"
@@ -298,6 +305,12 @@ export const PeopleOverview = ({
                             "& .MuiIconButton-root": headerIconButtonSx,
                         }}
                     >
+                        {corrections && selectedPeople.length > 1 && (
+                            <MergeSelectedPeople
+                                selected={selectedPeople}
+                                onComplete={clearSelection}
+                            />
+                        )}
                         <Tooltip
                             title={t("ignore_people_count", {
                                 count: selectedIDs.size,
@@ -414,6 +427,13 @@ export const PeopleOverview = ({
                         }}
                     </AutoSizer>
                 </Box>
+            ) : corrections ? (
+                <Typography
+                    role="status"
+                    sx={{ textAlign: "center", color: "text.muted" }}
+                >
+                    {t("no_people_to_show")}
+                </Typography>
             ) : (
                 <PeopleEmptyState />
             )}
@@ -607,6 +627,7 @@ const PeopleRow = ({
                             TileComponent={Portrait}
                             coverFile={person.displayFaceFile}
                             coverFaceID={person.displayFaceID}
+                            avatarURL={person.avatarURL}
                         />
                         {data.selectedIDs.has(person.id) && (
                             <SelectedTick aria-hidden />

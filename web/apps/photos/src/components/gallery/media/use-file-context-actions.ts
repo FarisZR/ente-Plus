@@ -27,6 +27,7 @@ export const useFileContextActions = ({
         | "createFileOpHandler"
         | "handleDeleteFiles"
         | "showContextMenuAssignPerson"
+        | "removeFromPerson"
         | "showEditLocation"
         | "selectedCount"
         | "selectedOwnCount"
@@ -45,6 +46,7 @@ export const useFileContextActions = ({
         createFileOpHandler,
         handleDeleteFiles,
         showContextMenuAssignPerson,
+        removeFromPerson,
         showEditLocation,
         selectedCount,
         selectedOwnCount,
@@ -197,6 +199,9 @@ export const useFileContextActions = ({
                 case "addPerson":
                     showContextMenuAssignPerson();
                     break;
+                case "removeFromPerson":
+                    removeFromPerson?.();
+                    break;
                 case "editLocation":
                     showEditLocation();
                     break;
@@ -211,6 +216,7 @@ export const useFileContextActions = ({
             handleDeleteFiles,
             showMiniDialog,
             showContextMenuAssignPerson,
+            removeFromPerson,
             showEditLocation,
             activeCollectionSummary,
             activeCollection,

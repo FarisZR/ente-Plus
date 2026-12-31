@@ -416,6 +416,11 @@ const filterSearchableFiles = (
     isWithinRadius: IsWithinRadiusKm | undefined,
 ) => {
     if (suggestion.type == "sidebarAction") return [];
+    if (suggestion.type == "person") {
+        // Avoid walking a large person's full history once per library file.
+        const ids = new Set(suggestion.person.fileIDs);
+        return files.filter((file) => ids.has(file.id));
+    }
 
     return sortMatchesIfNeeded(
         (suggestion.type == "collection" ? collectionFiles : files).filter(
@@ -427,7 +432,7 @@ const filterSearchableFiles = (
 
 const isMatchingFile = (
     file: EnteFile,
-    suggestion: SearchSuggestion,
+    suggestion: Exclude<SearchSuggestion, { type: "person" }>,
     currentUserID: number,
     isWithinRadius: IsWithinRadiusKm | undefined,
 ) => {
@@ -479,9 +484,6 @@ const isMatchingFile = (
 
         case "clip":
             return suggestion.clipScoreForFileID.has(file.id);
-
-        case "person":
-            return suggestion.person.fileIDs.includes(file.id);
 
         case "sidebarAction":
             return false;

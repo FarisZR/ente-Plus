@@ -34,6 +34,7 @@ import {
 import { updateFilesLocation } from "ente-new/photos/services/file";
 import {
     addManualFileAssignmentsToPerson,
+    immichPeople,
     isMLEnabled,
 } from "ente-new/photos/services/ml";
 import type { PeopleState } from "ente-new/photos/services/ml/people";
@@ -105,6 +106,30 @@ export const useSelectedFileOperations = ({
         () => isMLEnabled() && namedPeople.length > 0,
         [namedPeople],
     );
+    const sourceId =
+        selected.context?.mode === "people" && peopleState?.immich
+            ? selected.context.personID
+            : undefined;
+    const removeFromPerson = useCallback(() => {
+        if (!sourceId) return;
+        const changes = selectedFilesInView.map(({ id }) => ({
+            sourceId,
+            fileID: id,
+            excluded: true,
+        }));
+        showMiniDialog({
+            title: t("remove_from_person"),
+            message: t("remove_from_person_confirm"),
+            continue: {
+                text: t("remove"),
+                color: "primary",
+                action: async () => {
+                    await immichPeople().edit(...changes);
+                    clearSelection();
+                },
+            },
+        });
+    }, [sourceId, selectedFilesInView, showMiniDialog, clearSelection]);
     const { show: showFixCreationTime, props: fixCreationTimeVisibilityProps } =
         useModalVisibility();
     const { show: openEditLocation, props: editLocationVisibilityProps } =
@@ -364,6 +389,7 @@ export const useSelectedFileOperations = ({
     return {
         suppressContextSelectionBar,
         showAddPersonAction,
+        removeFromPerson: sourceId ? removeFromPerson : undefined,
         fixCreationTimeVisibilityProps,
         showEditLocation,
         showContextMenuAssignPerson,

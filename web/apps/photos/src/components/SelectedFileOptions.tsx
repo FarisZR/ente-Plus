@@ -24,6 +24,7 @@ import {
     Time04Icon,
     Unarchive03Icon,
     UserAdd02Icon,
+    UserRemove02Icon,
     ViewIcon,
     ViewOffSlashIcon,
 } from "@hugeicons/core-free-icons";
@@ -87,6 +88,7 @@ interface SelectedFileOptionsProps {
     ) => (selectedCollection: Collection) => void;
     createFileOpHandler: (op: FileOp) => () => void;
     onShowAssignPersonDialog?: () => void;
+    onRemoveFromPerson?: () => void;
     onEditLocation?: () => void;
     onSelectAll: () => void;
     isAllSelected: boolean;
@@ -108,6 +110,7 @@ export const SelectedFileOptions: React.FC<SelectedFileOptionsProps> = ({
     createOnSelectForCollectionOp,
     createFileOpHandler,
     onShowAssignPersonDialog,
+    onRemoveFromPerson,
     onEditLocation,
     onSelectAll,
     isAllSelected,
@@ -243,6 +246,7 @@ export const SelectedFileOptions: React.FC<SelectedFileOptionsProps> = ({
         hasOwnFiles: selectedOwnFileCount > 0,
         hasOnlyOwnFiles,
         showAddPerson: !!onShowAssignPersonDialog,
+        showRemoveFromPerson: !!onRemoveFromPerson,
         showEditLocation: !!onEditLocation && hasOnlyOwnFiles,
     }).flatMap((action): FileContextAction[] => {
         if (action !== "favorite" && action !== "unfavorite") return [action];
@@ -322,6 +326,11 @@ export const SelectedFileOptions: React.FC<SelectedFileOptionsProps> = ({
             label: t("add_a_person"),
             icon: UserAdd02Icon,
             onClick: onShowAssignPersonDialog,
+        },
+        removeFromPerson: {
+            label: t("remove_from_person"),
+            icon: UserRemove02Icon,
+            onClick: onRemoveFromPerson,
         },
     } satisfies Record<
         FileContextAction,

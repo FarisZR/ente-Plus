@@ -205,6 +205,7 @@ const GalleryMediaContent = ({
                                 : undefined
                         }
                         onEditLocation={fileActions.showEditLocation}
+                        onRemoveFromPerson={fileActions.removeFromPerson}
                         onSelectAll={selectAll}
                         isAllSelected={
                             source.files.length > 0 &&
@@ -223,6 +224,7 @@ const GalleryMediaContent = ({
                 onContextMenuOpenChange={setIsContextMenuOpen}
                 suppressSelectionUI={fileActions.suppressContextSelectionBar}
                 showAddPersonAction={fileActions.showAddPersonAction}
+                showRemoveFromPersonAction={!!fileActions.removeFromPerson}
                 onSetOpenFileViewer={onSetOpenFileViewer}
                 onAddFileToCollection={
                     collectionActions.handleAddSingleFileToCollection

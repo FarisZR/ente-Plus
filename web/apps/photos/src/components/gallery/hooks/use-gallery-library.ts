@@ -27,6 +27,7 @@ import {
     useUserDetailsSnapshot,
 } from "ente-new/photos/components/utils/use-snapshot";
 import { masterKeyFromSession } from "ente-new/photos/services/account-keys";
+import { immichPeople } from "ente-new/photos/services/ml";
 import { contactsGetDiff, contactsGetProfilePicture } from "ente-photos-wasm";
 
 import { ensureAuthenticatedSession } from "@/services/authenticated-session";
@@ -193,6 +194,11 @@ export const useGalleryLibrary = () => {
                 collectionFiles: await savedCollectionFiles(),
                 trashItems: await savedTrashItems(),
             });
+            void immichPeople()
+                .loadSaved()
+                .catch((error: unknown) =>
+                    log.warn("Failed to load cached People", error),
+                );
 
             // Join first so the initial pull includes the new album.
             let joinedAlbumId: number | null = null;
@@ -258,6 +264,22 @@ export const useGalleryLibrary = () => {
         state.collectionFiles,
         state.hiddenCollectionIDs,
         state.hiddenFileIDs,
+    ]);
+
+    useEffect(() => {
+        immichPeople().setLibrary({
+            collectionFiles: state.collectionFiles,
+            hiddenFileIDs: state.hiddenFileIDs,
+            tempHiddenFileIDs: state.tempHiddenFileIDs,
+            tempDeletedFileIDs: state.tempDeletedFileIDs,
+            trashItems: state.trashItems,
+        });
+    }, [
+        state.collectionFiles,
+        state.hiddenFileIDs,
+        state.tempHiddenFileIDs,
+        state.tempDeletedFileIDs,
+        state.trashItems,
     ]);
 
     useEffect(() => {

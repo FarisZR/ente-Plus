@@ -12,6 +12,7 @@ import { FileType } from "ente-media/file-type";
 import { ensureMasterKeyFromSession } from "ente-new/photos/services/account-keys";
 import { throttled } from "ente-utils/promise";
 import pDebounce from "p-debounce";
+import { ImmichPeople } from "../immich";
 import { getRemoteFlag, updateRemoteFlag } from "../remote-store";
 import { setSearchPeople } from "../search";
 import {
@@ -46,6 +47,7 @@ class MLState {
     mlStatusSnapshot: MLStatus | undefined;
     peopleStateListeners: (() => void)[] = [];
     peopleStateSnapshot: PeopleState | undefined;
+    immich = new ImmichPeople(() => publishPeople(this));
     inFlightFaceCropRegens = new Map<number, Promise<void>>();
     faceCropObjectURLCache = new Map<string, string>();
 }
@@ -319,19 +321,32 @@ const resetPeopleStateSnapshot = () =>
             : undefined,
     );
 
-export const peopleStateSnapshot = () => _state.peopleStateSnapshot;
+export const immichPeople = () => _state.immich;
+export const peopleStateSnapshot = () =>
+    _state.immich.snapshot ?? _state.peopleStateSnapshot;
+
+const publishPeople = (state: MLState, updateSearch = true) => {
+    if (state !== _state) return;
+    if (updateSearch)
+        setSearchPeople(
+            filterNamedPeople(peopleStateSnapshot()?.visiblePeople ?? []),
+        );
+    state.peopleStateListeners.forEach((l) => l());
+};
 
 const updatePeopleState = async () => {
-    const state = await reconstructPeopleState();
-
-    setSearchPeople(filterNamedPeople(state.visiblePeople));
-
-    setPeopleStateSnapshot(state);
+    setPeopleStateSnapshot(await reconstructPeopleState());
 };
 
 const setPeopleStateSnapshot = (snapshot: PeopleState | undefined) => {
+    const previous = _state.peopleStateSnapshot;
     _state.peopleStateSnapshot = snapshot;
-    _state.peopleStateListeners.forEach((l) => l());
+    if (!_state.immich.snapshot && previous !== snapshot)
+        publishPeople(
+            _state,
+            !!previous?.visiblePeople.length ||
+                !!snapshot?.visiblePeople.length,
+        );
 };
 
 export const clipMatches = (
@@ -349,7 +364,7 @@ export interface AnnotatedFaceID {
 export const getAnnotatedFacesForFile = async (
     file: EnteFile,
 ): Promise<AnnotatedFaceID[]> => {
-    if (!isMLEnabled()) return [];
+    if (!isMLEnabled() || _state.immich.snapshot) return [];
 
     const index = await savedFaceIndex(file.id);
     if (!index) return [];
@@ -493,6 +508,12 @@ export const ignoreCGroup = async (cgroup: CGroup) =>
     setCGroupHidden(cgroup, true);
 
 export const ignorePeople = async (people: Person[]) => {
+    if (_state.immich.snapshot)
+        return _state.immich.edit(
+            ...people
+                .filter((p) => p.type == "immich")
+                .map(({ id }) => ({ sourceId: id, hidden: true })),
+        );
     const masterKey = await ensureMasterKeyFromSession();
     const cgroups = people.flatMap((p) =>
         p.type == "cgroup"

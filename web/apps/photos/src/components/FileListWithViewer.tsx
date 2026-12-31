@@ -63,6 +63,7 @@ export type FileListWithViewerProps = {
     | "onContextMenuAction"
     | "onContextMenuOpenChange"
     | "showAddPersonAction"
+    | "showRemoveFromPersonAction"
     | "showEditLocationAction"
     | "suppressSelectionUI"
 > &
@@ -111,6 +112,7 @@ export const FileListWithViewer: React.FC<FileListWithViewerProps> = ({
     onContextMenuAction,
     onContextMenuOpenChange,
     showAddPersonAction,
+    showRemoveFromPersonAction,
     showEditLocationAction,
     suppressSelectionUI,
     isInIncomingSharedCollection,
@@ -245,6 +247,7 @@ export const FileListWithViewer: React.FC<FileListWithViewerProps> = ({
                             onContextMenuAction,
                             onContextMenuOpenChange,
                             showAddPersonAction,
+                            showRemoveFromPersonAction,
                             showEditLocationAction,
                             suppressSelectionUI,
                         }}
