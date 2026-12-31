@@ -46,7 +46,7 @@ class _GrantPermissionsWidgetState extends State<GrantPermissionsWidget>
     const Duration(milliseconds: 500),
     leading: true,
   );
-  late final rive.FileLoader _permissionsAnimationLoader;
+  rive.FileLoader? _permissionsAnimationLoader;
 
   static const double _logoWidth = 50;
   static const double _offlineHeaderHeight = 340;
@@ -64,10 +64,18 @@ class _GrantPermissionsWidgetState extends State<GrantPermissionsWidget>
   @override
   void initState() {
     super.initState();
-    _permissionsAnimationLoader = rive.FileLoader.fromAsset(
-      "assets/home_tab.riv",
-      riveFactory: rive.Factory.flutter,
-    );
+    // As on the login screen, an unavailable native animation runtime
+    // should not prevent someone from choosing their backup preferences.
+    if (!widget.startWithoutAccount) {
+      try {
+        _permissionsAnimationLoader = rive.FileLoader.fromAsset(
+          "assets/home_tab.riv",
+          riveFactory: rive.Factory.flutter,
+        );
+      } catch (error) {
+        _logger.fine("Backup illustration unavailable", error);
+      }
+    }
     WidgetsBinding.instance.addObserver(this);
     unawaited(_enterLocalGalleryIfPermitted());
   }
@@ -75,7 +83,7 @@ class _GrantPermissionsWidgetState extends State<GrantPermissionsWidget>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _permissionsAnimationLoader.dispose();
+    _permissionsAnimationLoader?.dispose();
     _onlyNewActionDebouncer.cancelDebounceTimer();
     super.dispose();
   }
@@ -233,8 +241,16 @@ class _GrantPermissionsWidgetState extends State<GrantPermissionsWidget>
   }
 
   Widget _buildPermissionsAnimation() {
+    final loader = _permissionsAnimationLoader;
+    if (loader == null) {
+      return Icon(
+        Icons.photo_library_outlined,
+        size: 72,
+        color: context.componentColors.primary,
+      );
+    }
     return rive.RiveWidgetBuilder(
-      fileLoader: _permissionsAnimationLoader,
+      fileLoader: loader,
       builder: (BuildContext context, rive.RiveState state) {
         if (state is rive.RiveLoaded) {
           return rive.RiveWidget(
@@ -404,6 +420,10 @@ class _GrantPermissionsWidgetState extends State<GrantPermissionsWidget>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          // Either button can start the first upload as soon as the user
+          // grants access. Let them choose what to include before that.
+          const _RawBackupChoice(),
+          const SizedBox(height: Spacing.md),
           ButtonComponent(
             key: const ValueKey("selectFoldersButton"),
             density: ButtonComponentDensity.compact,
@@ -517,6 +537,51 @@ class _GrantPermissionsWidgetState extends State<GrantPermissionsWidget>
           ),
         ),
       },
+    );
+  }
+}
+
+class _RawBackupChoice extends StatefulWidget {
+  const _RawBackupChoice();
+
+  @override
+  State<_RawBackupChoice> createState() => _RawBackupChoiceState();
+}
+
+class _RawBackupChoiceState extends State<_RawBackupChoice> {
+  Future<void> _select(bool enabled) async {
+    // This screen precedes media access. Only save the preference here.
+    await backupSettings.setBackupRawPhotos(enabled);
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = backupSettings.shouldBackupRawPhotos();
+    return MergeSemantics(
+      child: InkWell(
+        onTap: () => _select(!enabled),
+        borderRadius: BorderRadius.circular(Radii.button),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            minHeight: kMinInteractiveDimension,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  context.strings.backupRawPhotos,
+                  style: TextStyles.body.copyWith(
+                    color: context.componentColors.textBase,
+                  ),
+                ),
+              ),
+              const SizedBox(width: Spacing.md),
+              ToggleSwitchComponent(selected: enabled, onChanged: _select),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

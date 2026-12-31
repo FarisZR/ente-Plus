@@ -5,12 +5,14 @@ import "package:flutter/rendering.dart";
 import "package:flutter_test/flutter_test.dart";
 import "package:material_ui/material_ui.dart";
 import "package:photos/ente_theme_data.dart";
+import "package:photos/service_locator.dart";
 import "package:photos/ui/account/email_entry_page.dart";
 import "package:photos/ui/account/login_page.dart";
 import "package:photos/ui/account/ott_verification_page.dart";
 import "package:photos/ui/account/password_entry_page.dart";
 import "package:photos/ui/account/recovery_page.dart";
 import "package:photos/ui/components/base_bottom_sheet.dart";
+import "package:photos/ui/home/grant_permissions_widget.dart";
 
 import "../component_fonts.dart";
 import "accounts_test_support.dart";
@@ -46,6 +48,40 @@ void main() {
       home: home,
     );
   }
+
+  testWidgets("choose RAW inclusion before granting photo access", (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(375, 812);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    addTearDown(() => backupSettings.setBackupRawPhotos(true));
+    await tester.pumpWidget(app(const GrantPermissionsWidget()));
+    await settle(tester);
+    final context = tester.element(find.byType(GrantPermissionsWidget));
+    final label = find.text(context.strings.backupRawPhotos);
+    expect(backupSettings.shouldBackupRawPhotos(), isTrue);
+    expect(
+      find.byKey(const ValueKey("selectFoldersButton")).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey("onlyNewPhotosButton")).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(label);
+    await settle(tester);
+    expect(backupSettings.shouldBackupRawPhotos(), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(app(const GrantPermissionsWidget()));
+    await settle(tester);
+    final toggle = find.byType(ToggleSwitchComponent);
+    expect(tester.widget<ToggleSwitchComponent>(toggle).selected, isFalse);
+    await tester.tap(toggle);
+    await settle(tester);
+    expect(backupSettings.shouldBackupRawPhotos(), isTrue);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets("login validates the email after typing pauses", (tester) async {
     await tester.pumpWidget(app(const LoginPage()));
