@@ -1,0 +1,107 @@
+name: ente-people
+services:
+  worker:
+    profiles: [worker]
+    image: ${WORKER_IMAGE:-ente-plus/worker:local}
+    # Run only an image verified by the loader or built from this checkout.
+    pull_policy: never
+    build:
+      context: ../..
+      dockerfile: infra/immich/Dockerfile
+    depends_on:
+      immich-server:
+        condition: service_started
+      prepare-reader:
+        condition: service_completed_successfully
+    init: true
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=256m
+    environment:
+      ENTE_ENDPOINT: ${ENTE_ENDPOINT:-}
+      FACE_MODEL: ${FACE_MODEL:-antelopev2}
+      WORKER_BATCH_SIZE: ${WORKER_BATCH_SIZE:-1000}
+      WORKER_MIN_FREE_GIB: ${WORKER_MIN_FREE_GIB:-5}
+      WORKER_JOBS: ${WORKER_JOBS:-2}
+      SYNC_SECONDS: ${SYNC_SECONDS:-300}
+      PGSERVICEFILE: /reader/service.conf
+      RAYON_NUM_THREADS: "2"
+    volumes:
+      - worker:/state
+      - reader:/reader:ro
+      - ${LIBRARY_PATH:-previews}:/library
+    mem_limit: ${WORKER_MEMORY:-2g}
+    cpus: ${WORKER_CPUS:-2}
+
+  prepare-reader:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    depends_on:
+      - immich-server
+    restart: "no"
+    entrypoint: ["/bin/sh", "/prepare-reader.sh"]
+    environment:
+      PGHOST: database
+      PGUSER: immich
+      PGDATABASE: immich
+      PGPASSWORD: ${DB_PASSWORD}
+    volumes:
+      - reader:/reader
+      - ./prepare-reader.sh:/prepare-reader.sh:ro
+
+  immich-server:
+    image: ghcr.io/immich-app/immich-server:v4.0.1
+    restart: unless-stopped
+    volumes:
+      - data:/data
+      - cache:/cache
+      - ${LIBRARY_PATH:-previews}:/library:ro
+    environment:
+      DB_HOSTNAME: database
+      DB_USERNAME: immich
+      DB_DATABASE_NAME: immich
+      DB_PASSWORD: ${DB_PASSWORD:?Set a unique database password}
+      REDIS_HOSTNAME: redis
+    depends_on:
+      - database
+      - redis
+      - immich-machine-learning
+
+  immich-machine-learning:
+    image: ghcr.io/immich-app/immich-machine-learning:v4.0.1
+    restart: unless-stopped
+    environment:
+      MACHINE_LEARNING_WORKERS: "1"
+      MACHINE_LEARNING_MODEL_INTRA_OP_THREADS: "2"
+      MACHINE_LEARNING_MODEL_INTER_OP_THREADS: "1"
+    mem_limit: ${ML_MEMORY:-3g}
+    cpus: ${ML_CPUS:-2}
+    volumes:
+      - models:/cache
+
+  redis:
+    image: valkey/valkey:9
+    restart: unless-stopped
+
+  database:
+    image: ghcr.io/immich-app/postgres:19-vectorchord1.5.0
+    restart: unless-stopped
+    environment:
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+      POSTGRES_USER: immich
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: '--data-checksums'
+    volumes:
+      - database:/var/lib/postgresql/data
+    shm_size: 128mb
+
+volumes:
+  worker:
+  reader:
+  previews:
+  database:
+  data:
+  models:
+  cache:

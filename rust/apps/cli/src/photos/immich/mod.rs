@@ -1,0 +1,372 @@
+mod client;
+mod preview;
+
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::{self, File},
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+use anyhow::{Context, Result, ensure};
+use ente_core::Session;
+use ente_photos::{
+    collections::{Collection, Kind as AlbumKind, Visibility},
+    files::{self, Kind},
+    immich::{Catalog, Changes, suggest_merges},
+    ml_consent,
+};
+use futures_util::{StreamExt, stream};
+use serde::{Deserialize, Serialize};
+use tempfile::NamedTempFile;
+use uuid::Uuid;
+
+use crate::{
+    args::{ImmichArgs, Options},
+    output,
+};
+
+use super::replica::Replica;
+use client::Immich;
+
+#[derive(Deserialize, Serialize)]
+struct Binding {
+    origin: String,
+    user_id: i64,
+    library: Uuid,
+    namespace: Uuid,
+}
+
+struct Library {
+    _lock: File,
+    directory: PathBuf,
+    namespace: Uuid,
+    dirty: PathBuf,
+    skipped: PathBuf,
+}
+
+fn save(path: &Path, contents: &[u8]) -> Result<()> {
+    let dir = path.parent().context("missing parent directory")?;
+    let mut temp = NamedTempFile::new_in(dir)?;
+    temp.write_all(contents)?;
+    temp.as_file_mut().sync_data()?;
+    temp.persist(path)?;
+    Ok(())
+}
+
+impl Library {
+    fn open(root: &Path, origin: &str, user_id: i64, library: Uuid) -> Result<Self> {
+        fs::create_dir_all(root)?;
+        ensure!(
+            root.symlink_metadata()?.is_dir(),
+            "expected a private directory"
+        );
+        let marker = root.join(".ente-people.json");
+        if !marker.try_exists()? {
+            ensure!(
+                fs::read_dir(root)?.next().is_none(),
+                "use an empty directory for a new Immich library"
+            );
+            let binding = Binding {
+                origin: origin.to_owned(),
+                user_id,
+                library,
+                namespace: Uuid::new_v4(),
+            };
+            let mut temp = NamedTempFile::new_in(root)?;
+            serde_json::to_writer(&mut temp, &binding)?;
+            temp.as_file_mut().sync_data()?;
+            temp.persist_noclobber(&marker)?;
+        }
+        ensure!(
+            marker.symlink_metadata()?.is_file(),
+            "invalid library marker"
+        );
+        let lock = File::options().read(true).write(true).open(&marker)?;
+        lock.try_lock()
+            .context("another worker is using this library")?;
+        let binding: Binding = serde_json::from_reader(&lock)?;
+        ensure!(
+            binding.origin == origin && binding.user_id == user_id && binding.library == library,
+            "this library belongs to a different Ente account, server or Immich library"
+        );
+        let directory = root.join(binding.namespace.to_string());
+        fs::create_dir_all(&directory)?;
+        ensure!(
+            directory.symlink_metadata()?.is_dir(),
+            "invalid preview directory"
+        );
+        Ok(Self {
+            _lock: lock,
+            directory,
+            namespace: binding.namespace,
+            dirty: root.join(".scan-pending"),
+            skipped: root.join(".skipped.json"),
+        })
+    }
+
+    fn local_ids(&self) -> Result<HashSet<i64>> {
+        let mut ids = HashSet::new();
+        for entry in fs::read_dir(&self.directory)? {
+            let entry = entry?;
+            ensure!(
+                entry.file_type()?.is_file(),
+                "unexpected directory or link in preview directory"
+            );
+            let name = entry.file_name();
+            let name = name.to_str().context("invalid preview name")?;
+            if name.starts_with(".tmp") {
+                continue;
+            }
+            let id = name
+                .strip_suffix(".jpg")
+                .and_then(|v| v.parse::<i64>().ok())
+                .context("unrecognized file in preview directory")?;
+            ensure!(
+                id > 0 && name == format!("{id}.jpg"),
+                "noncanonical preview name"
+            );
+            ids.insert(id);
+        }
+        Ok(ids)
+    }
+}
+
+/// Keep only the selected batch of decrypted file records. A large existing
+/// library should not require keeping every file's metadata and key in RAM.
+struct PreviewPlan {
+    stale: HashSet<i64>,
+    skipped: HashSet<i64>,
+    newest: BTreeMap<(i64, i64), files::File>,
+    remaining: usize,
+}
+
+async fn plan_previews(
+    session: &Session,
+    replica: &mut Replica<'_>,
+    local: &HashSet<i64>,
+    skipped: HashSet<i64>,
+    batch_size: usize,
+) -> Result<PreviewPlan> {
+    let albums = replica.collections(None, None, |rows| {
+        rows.map(|row| row?.value)
+            .collect::<Result<Vec<Collection>>>()
+    })?;
+    replica.sync_files(session, &albums).await?;
+    let hidden: HashSet<_> = albums
+        .iter()
+        .filter(|album| {
+            album.kind == AlbumKind::DefaultHidden || matches!(album.visibility, Visibility::Hidden)
+        })
+        .map(|album| album.id)
+        .collect();
+    replica.files(None, None, None, |rows| {
+        let mut plan = PreviewPlan {
+            stale: local.clone(),
+            skipped: HashSet::new(),
+            newest: BTreeMap::new(),
+            remaining: 0,
+        };
+        for row in rows {
+            let row = row?;
+            if row.owner_id != session.user_id || row.album_ids.iter().any(|id| hidden.contains(id))
+            {
+                continue;
+            }
+            let file = row.file?;
+            if !matches!(file.kind, Kind::Image | Kind::LivePhoto)
+                || matches!(file.visibility, Some(Visibility::Hidden))
+            {
+                continue;
+            }
+            if plan.stale.remove(&file.id) {
+                continue;
+            }
+            if skipped.contains(&file.id) {
+                plan.skipped.insert(file.id);
+                continue;
+            }
+            let key = (file.created_at_micros, file.id);
+            if plan.newest.len() == batch_size {
+                plan.remaining += 1;
+                // A zero-size batch reconciles removals and publishes the
+                // previous one without starting another round of downloads.
+                if batch_size == 0
+                    || plan
+                        .newest
+                        .first_key_value()
+                        .is_some_and(|(oldest, _)| key <= *oldest)
+                {
+                    continue;
+                }
+                plan.newest.pop_first();
+            }
+            plan.newest.insert(key, file);
+        }
+        Ok(plan)
+    })
+}
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Report {
+    previews: usize,
+    added: usize,
+    removed: usize,
+    skipped: usize,
+    failed: usize,
+    remaining: usize,
+    waiting_for_immich: usize,
+    pending_jobs: usize,
+    failed_jobs: usize,
+    suggested_merges: usize,
+    people: Option<usize>,
+    changes: Changes,
+}
+
+pub async fn run(
+    args: ImmichArgs,
+    origin: &str,
+    session: &Session,
+    replica: &mut Replica<'_>,
+    options: &Options,
+) -> Result<()> {
+    ensure!(
+        ml_consent::granted(session).await?,
+        "enable machine learning in Ente Photos before running Immich sync"
+    );
+    let client = Immich::connect(&args).await?;
+    let library = Library::open(&args.library, origin, session.user_id, client.library_id)?;
+    let checkpoint = args.library.join(".people-cache");
+    let cached = fs::read(&checkpoint).ok();
+    let catalog = Catalog::load(session, cached.as_deref())
+        .await
+        .context("read encrypted People records (requires Ente Plus Museum)")?;
+    drop(cached);
+    if let Some(bytes) = catalog.checkpoint()? {
+        save(&checkpoint, &bytes)?;
+    }
+    let mut local = library.local_ids()?;
+    let skipped: HashSet<i64> = if !args.retry_skipped && library.skipped.try_exists()? {
+        serde_json::from_reader(File::open(&library.skipped)?)?
+    } else {
+        HashSet::new()
+    };
+    let PreviewPlan {
+        stale,
+        mut skipped,
+        newest,
+        remaining,
+    } = plan_previews(session, replica, &local, skipped, args.batch_size as usize).await?;
+    let mut report = Report {
+        remaining,
+        ..Default::default()
+    };
+    if !stale.is_empty() || !newest.is_empty() {
+        save(&library.dirty, b"")?;
+    }
+    for id in stale {
+        fs::remove_file(library.directory.join(format!("{id}.jpg")))?;
+        local.remove(&id);
+        report.removed += 1;
+    }
+    let previous = local.len();
+    let mut tasks = stream::iter(newest.into_values().rev())
+        .map(|file| async move { (file.id, preview::download(session, &file).await) })
+        .buffer_unordered(usize::from(args.jobs));
+    while let Some((id, result)) = tasks.next().await {
+        match result {
+            Ok(Some(bytes)) => {
+                save(&library.directory.join(format!("{id}.jpg")), &bytes)?;
+                local.insert(id);
+                report.added += 1;
+            }
+            Ok(None) => {
+                skipped.insert(id);
+                eprintln!("skipped unsupported or oversized photo {id}");
+            }
+            Err(_) => {
+                report.failed += 1;
+                eprintln!("could not download photo {id}, retrying on the next pass");
+            }
+        }
+    }
+    report.previews = local.len();
+    report.skipped = skipped.len();
+    save(&library.skipped, &serde_json::to_vec(&skipped)?)?;
+    ensure!(
+        ml_consent::granted(session).await?,
+        "machine learning was disabled during sync"
+    );
+    if library.dirty.try_exists()? {
+        client.scan().await?;
+        fs::remove_file(&library.dirty)?;
+    }
+    let workload = client.workload().await?;
+    report.pending_jobs = workload.pending;
+    report.failed_jobs = workload.failed;
+    if workload.pending == 0 {
+        let snapshot = client.snapshot(library.namespace, &local).await?;
+        report.waiting_for_immich = local.len() - snapshot.len();
+        // An incomplete search or a missing bind mount must never erase the
+        // previously published index. Immich processes external scans asynchronously.
+        if snapshot.len() == local.len() {
+            let mut people = snapshot
+                .people(&client, &catalog, &library.directory)
+                .await?;
+            ensure!(
+                workload.failed == 0 || people.len() >= catalog.len() || local.is_empty(),
+                "Immich reports failed jobs and missing profiles, keeping the previous index"
+            );
+            let changed = people.len() != catalog.len()
+                || people
+                    .iter()
+                    .any(|person| catalog.get(&person.source_id) != Some(person));
+            if args.face_reader && changed && !people.is_empty() {
+                let centroids = client.centroids()?;
+                ensure!(
+                    people
+                        .iter()
+                        .all(|person| centroids.contains_key(&person.source_id)),
+                    "recognition results are still changing, retry the sync"
+                );
+                suggest_merges(&mut people, &centroids);
+            }
+            report.suggested_merges = people
+                .iter()
+                .filter(|p| p.suggested_merge_into.is_some())
+                .count();
+            report.people = Some(people.len());
+            ensure!(
+                ml_consent::granted(session).await?,
+                "machine learning was disabled during recognition"
+            );
+            report.changes = catalog.replace(session, people).await?;
+        } else if snapshot.len() < previous {
+            save(&library.dirty, b"")?;
+        }
+    }
+    output::action(
+        options.json,
+        &report,
+        &format!(
+            "{} previews (+{}, -{}), {} skipped, {} failed, {} remaining, {} awaiting scan, {} pending jobs, {} failed jobs, {} suggested links, {} people",
+            report.previews,
+            report.added,
+            report.removed,
+            report.skipped,
+            report.failed,
+            report.remaining,
+            report.waiting_for_immich,
+            report.pending_jobs,
+            report.failed_jobs,
+            report.suggested_merges,
+            report
+                .people
+                .map(|p| p.to_string())
+                .unwrap_or_else(|| "pending".to_owned())
+        ),
+    )?;
+    ensure!(report.failed == 0, "some downloads failed");
+    Ok(())
+}

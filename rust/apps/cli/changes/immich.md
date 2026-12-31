@@ -1,0 +1,1 @@
+- Added the optional `ente photos immich` command for syncing a private Immich library and encrypted People profiles on Ente Plus.

@@ -1696,3 +1696,7 @@ mod rewind;
 #[cfg(unix)]
 #[path = "memories_museum.rs"]
 mod memories;
+
+#[cfg(feature = "immich")]
+#[path = "immich_museum.rs"]
+mod immich;

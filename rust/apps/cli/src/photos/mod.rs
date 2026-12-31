@@ -1,6 +1,8 @@
 mod discover;
 mod duplicates;
 mod export;
+#[cfg(feature = "immich")]
+mod immich;
 mod invitations;
 mod memories;
 pub mod ml;
@@ -44,6 +46,10 @@ pub async fn run(command: PhotosCommand, selected: Option<&str>, options: &Optio
         PhotosCommand::Api(args) => return api::run(App::Photos, args, selected, options).await,
         PhotosCommand::Export(args) => return export::run(args, selected, options).await,
         PhotosCommand::Usage => return usage::photos(selected, options).await,
+        #[cfg(feature = "immich")]
+        PhotosCommand::Immich(_) => {
+            ensure!(!options.offline, "Immich sync requires network access")
+        }
         PhotosCommand::Duplicates { ref command } => duplicates::validate(command, options)?,
         PhotosCommand::Album {
             command: AlbumCommand::Invitation { ref command },
@@ -146,6 +152,10 @@ pub async fn run(command: PhotosCommand, selected: Option<&str>, options: &Optio
     }
     match command {
         PhotosCommand::Api(_) | PhotosCommand::Export(_) | PhotosCommand::Usage => unreachable!(),
+        #[cfg(feature = "immich")]
+        PhotosCommand::Immich(args) => {
+            immich::run(args, &account.origin, &session, &mut replica, options).await
+        }
         PhotosCommand::Album { command } => album(command, &session, &replica, options).await,
         PhotosCommand::Duplicates { command } => {
             duplicates::run(command, &session, &mut replica, options).await

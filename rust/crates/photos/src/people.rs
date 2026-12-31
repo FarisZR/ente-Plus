@@ -24,6 +24,8 @@ pub enum Error {
     Base64(#[from] b64::DecodeError),
     #[error("person data could not be decompressed: {0}")]
     Decompress(std::io::Error),
+    #[error("person data could not be compressed: {0}")]
+    Compress(std::io::Error),
     #[error("person data is not valid: {0}")]
     Json(#[from] serde_json::Error),
     #[error("the account has people but no people key")]
@@ -191,13 +193,26 @@ pub fn file_people<'a>(
 }
 
 pub async fn diff(session: &Session, since: i64) -> Result<Page> {
-    let entities = fetch_diff(session, since).await?;
+    let entities = fetch_diff(session, ENTITY_TYPE, since).await?;
     let key = if entities.iter().any(|entity| !entity.is_deleted) {
         Some(fetch_key(session).await?.ok_or(Error::MissingKey)?)
     } else {
         None
     };
     page(entities, since, key.as_ref())
+}
+
+pub(crate) async fn encrypted_page(
+    session: &Session,
+    entity_type: &str,
+    key: &Key,
+    since: i64,
+) -> Result<Page> {
+    page(
+        fetch_diff(session, entity_type, since).await?,
+        since,
+        Some(key),
+    )
 }
 
 #[derive(Deserialize)]
@@ -278,7 +293,7 @@ struct Entity {
     updated_at: i64,
 }
 
-async fn fetch_diff(session: &Session, since: i64) -> Result<Vec<Entity>> {
+async fn fetch_diff(session: &Session, entity_type: &str, since: i64) -> Result<Vec<Entity>> {
     #[derive(Deserialize)]
     struct Response {
         diff: Vec<Entity>,
@@ -286,7 +301,7 @@ async fn fetch_diff(session: &Session, since: i64) -> Result<Vec<Entity>> {
     let query = [
         ("sinceTime", since.to_string()),
         ("limit", PAGE_SIZE.to_string()),
-        ("type", ENTITY_TYPE.to_owned()),
+        ("type", entity_type.to_owned()),
     ];
     let response: Response = http::retry(|| async {
         session

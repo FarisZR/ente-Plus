@@ -10,6 +10,7 @@ path = "src/main.rs"
 
 [features]
 museum = []
+immich = ["dep:ente-image", "dep:ente-live-photo", "dep:futures-util", "reqwest/json"]
 
 [dependencies]
 anyhow.workspace = true
@@ -23,6 +24,9 @@ ente-auth.workspace = true
 ente-collections.workspace = true
 ente-core.workspace = true
 ente-location.workspace = true
+ente-image = { workspace = true, optional = true }
+ente-live-photo = { workspace = true, optional = true }
+futures-util = { workspace = true, optional = true }
 ente-paste.workspace = true
 ente-photos.workspace = true
 ente-photos-export.workspace = true
@@ -47,6 +51,7 @@ rusqlite = { workspace = true, features = ["bundled-sqlcipher-vendored-openssl"]
 ente-test-support.workspace = true
 flate2.workspace = true
 futures-util.workspace = true
+jpeg-encoder.workspace = true
 mockito.workspace = true
 same-file.workspace = true
 sha2.workspace = true

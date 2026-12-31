@@ -1,0 +1,8 @@
+**
+!rust/
+!rust/**
+rust/target
+rust/**/.env*
+!infra/
+!infra/immich/
+!infra/immich/worker.py

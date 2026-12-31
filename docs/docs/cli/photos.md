@@ -954,3 +954,19 @@ With `--json`, storage values are in bytes. `usedStorage`, `storageLimit` and `r
 - The CLI reviews pending uploads but cannot turn Require approval on or off for a link; use the Ente Photos app.
 - Up to 16 files are processed at once; change that with `--jobs N`.
 - A non-empty destination must already be an export.
+
+## Sync a private Immich face index
+
+The Ente Plus build with the `immich` feature includes an optional trusted client. The [worker guide](https://github.com/FarisZR/ente-Plus/tree/main/infra/immich) describes the dedicated Immich instance, the additional encrypted entity on Museum and the data stored outside Ente. Use that stack for the normal setup.
+
+For a manual pass, sign in to a test Photos account on your own Museum endpoint, enable machine learning in Photos, then run
+
+```sh
+ente photos immich --library /private/ente-previews \
+  --url http://127.0.0.1:2283 --api-key-file /private/worker.key \
+  --batch-size 1000 --jobs 2 --json
+```
+
+The directory must start empty and be mounted read-only as `/library` in the dedicated Immich service. A lock binds it to the Ente origin, account and external library. The API key needs `asset.read`, `face.read`, `person.read`, `library.read`, `library.update` and `queue.read`. Use the separate `--face-reader` option only with the restricted `ente_face_reader` PostgreSQL service configured by the Compose stack.
+
+Each pass downloads originals in memory, writes JPEG previews, removes ineligible previews and asks Immich to scan changes. Originals in Ente are never changed. Results appear once Immich finishes processing. A null `people` value indicates pending work. Repeat with `--batch-size 0` to publish a completed batch without importing more photos. `--retry-skipped` retries previews previously skipped for decoding or size limits. Failed downloads retry on the next pass.

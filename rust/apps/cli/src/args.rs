@@ -418,8 +418,44 @@ pub struct AuthExportArgs {
     pub plaintext: bool,
 }
 
+#[cfg(feature = "immich")]
+#[derive(Args)]
+pub struct ImmichArgs {
+    #[arg(long, help = "New private directory bound to Immich's /library")]
+    pub library: PathBuf,
+    #[arg(
+        long,
+        default_value = "http://127.0.0.1:2283",
+        help = "Dedicated Immich origin"
+    )]
+    pub url: String,
+    #[arg(long, help = "Path to a file containing an Immich API key")]
+    pub api_key_file: PathBuf,
+    #[arg(
+        long,
+        default_value_t = 1000,
+        help = "Maximum new previews in this pass (0 to publish already scanned results)"
+    )]
+    pub batch_size: u32,
+    #[arg(long, default_value_t = 2, value_parser = clap::value_parser!(u8).range(1..=8), help = "Concurrent downloads and decodes")]
+    pub jobs: u8,
+    #[arg(long, help = "Retry previously skipped corrupt or unsupported images")]
+    pub retry_skipped: bool,
+    #[arg(
+        long,
+        help = "Suggest reversible links using the private ente_face_reader psql service"
+    )]
+    pub face_reader: bool,
+}
+
 #[derive(Subcommand)]
 pub enum PhotosCommand {
+    #[cfg(feature = "immich")]
+    #[command(
+        about = "Sync private photo previews and encrypted Immich People records",
+        after_long_help = "Use only on a trusted host with a dedicated Immich external library mounted at /library. Requires a Photos login and ML consent. Reads originals into memory. The directory, Immich thumbnails and face database contain private data. Re-run after background recognition to import results."
+    )]
+    Immich(ImmichArgs),
     #[command(about = "Make an authenticated API request", after_help = API_HELP)]
     Api(ApiArgs),
     #[command(about = "Maintain an independent copy of your Photos library")]

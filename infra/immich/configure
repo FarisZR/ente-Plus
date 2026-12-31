@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Create private Compose settings without signing in or starting services."""
+import argparse
+import os
+from pathlib import Path
+import re
+import secrets
+from urllib.parse import urlsplit
+
+
+def museum_origin(value):
+    parsed = urlsplit(value)
+    try:
+        # Validate IPv6 syntax and the port range before writing a Compose file.
+        port = parsed.port
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("invalid Museum port") from exc
+    if not (
+        parsed.scheme == "https"
+        and parsed.hostname
+        and not parsed.username
+        and not parsed.password
+        and not parsed.query
+        and not parsed.fragment
+        and port != 0
+        and parsed.path in ("", "/")
+        and re.fullmatch(r"https://(?:[A-Za-z0-9._-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]+)?/?", value)
+    ):
+        raise argparse.ArgumentTypeError(
+            "enter only the HTTPS origin of Museum, such as https://api.example.org"
+        )
+    return value.rstrip("/")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("endpoint", type=museum_origin, help="HTTPS origin of your Museum API")
+    parser.add_argument("--source-build", action="store_true", help="use a locally built worker image")
+    args = parser.parse_args()
+    directory = Path(__file__).resolve().parent
+    config = directory / ".env"
+    version = next(
+        line.split("=", 1)[1]
+        for line in (directory.parent / "plus" / "release.env").read_text().splitlines()
+        if line.startswith("PLUS_VERSION=")
+    )
+    tag = "local" if args.source_build else version
+    settings = (
+        f"ENTE_ENDPOINT={args.endpoint}\n"
+        f"DB_PASSWORD={secrets.token_hex(32)}\n"
+        f"WORKER_IMAGE=ente-plus/worker:{tag}\n"
+        "FACE_MODEL=antelopev2\n"
+    )
+    os.umask(0o077)
+    try:
+        with config.open("x", encoding="utf-8") as file:
+            file.write(settings)
+    except FileExistsError:
+        parser.error(".env already exists. Keep the existing database password and edit it manually.")
+    print(f"Created {config} for {args.endpoint}. No services started.")
+
+
+if __name__ == "__main__":
+    main()
