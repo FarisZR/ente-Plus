@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Run once on the release machine. Keep this directory off Git and backed up.
+set -euo pipefail
+umask 077
+keys=${PLUS_KEYS:-${XDG_DATA_HOME:-$HOME/.local/share}/ente-plus/signing}
+mkdir -p "$keys"
+chmod 700 "$keys"
+if [[ ! -e "$keys/android.p12" && ! -e "$keys/android.password" ]]; then
+    openssl rand -hex 32 > "$keys/android.password"
+    keytool -genkeypair -keystore "$keys/android.p12" -storetype PKCS12 \
+        -alias plus -keyalg RSA -keysize 4096 -validity 12000 \
+        -dname "CN=Ente Plus Android" -storepass:file "$keys/android.password"
+fi
+export GNUPGHOME=$keys/gpg
+mkdir -p "$GNUPGHOME"
+chmod 700 "$GNUPGHOME"
+if [[ ! -s "$keys/fingerprint" ]]; then
+    if ! gpg --batch --list-secret-keys "Ente Plus" >/dev/null 2>&1; then
+        gpg --batch --pinentry-mode loopback --passphrase '' --quick-generate-key \
+            'Ente Plus <releases@ente-plus.invalid>' rsa4096 sign 0
+    fi
+    gpg --batch --with-colons --list-secret-keys "Ente Plus" | awk -F: '$1=="fpr" {print $10; exit}' >"$keys/fingerprint"
+fi
+test -s "$keys/android.p12" && test -s "$keys/android.password" && test -s "$keys/fingerprint"
+printf 'Signing keys are in %s\n' "$keys"

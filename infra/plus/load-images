@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Load explicitly selected release images into the local Docker engine.
+# No containers are started, replaced or restarted.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source infra/plus/release.env
+if [[ $# == 0 ]]; then
+    echo "Usage: $0 worker | museum web | museum web worker" >&2
+    exit 2
+fi
+root="https://github.com/$PLUS_REPOSITORY/releases/download/v$PLUS_VERSION"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+get() {
+    curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' "$root/$1" -o "$1"
+}
+get SHA256SUMS
+get SHA256SUMS.asc
+export GNUPGHOME=$work/gpg
+mkdir -m 700 "$GNUPGHOME"
+gpg --batch --import "$OLDPWD/infra/plus/release-key.asc"
+gpg --batch --verify SHA256SUMS.asc SHA256SUMS
+for component in "$@"; do
+    case "$component" in museum|web|worker) ;; *) echo "Unknown image: $component" >&2; exit 1 ;; esac
+    file="Ente-Plus-$component-$PLUS_VERSION-linux-amd64.docker.tar.zst"
+    get "$file"
+    awk -v file="$file" '$2 == file { print }' SHA256SUMS | sha256sum -c -
+    zstd -dc "$file" | docker load
+    docker image inspect "ente-plus/$component:$PLUS_VERSION" --format '{{.Id}}'
+done

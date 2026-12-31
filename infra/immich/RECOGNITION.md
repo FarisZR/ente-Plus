@@ -46,6 +46,21 @@ Immich made 43 groups for the 40 primary identities. Three identities split acro
 
 A second upload used 1,100 more photos from 110 different subjects. With distance 0.50, Immich grouped the ten photos each of two siblings together. It also split three other identities. On the combined 1,500-photo sample, 20 different-person comparisons fell below 0.50. The closest was 0.427. Normalizing the two sibling group averages made them look even more alike, at distance 0.370. Based on these findings we tightened the Immich limit to 0.42 and required a stronger match between two established profiles.
 
+### Results with the release settings
+
+We tested fresh accounts and dedicated Immich databases with confidence 0.70 and distance 0.42. The first collection contained the 150 people used for tuning, with ten photos each. The second contained 200 other people, with five photos each. No identity appeared in both collections.
+
+| Collection | Photos | Detected | Assigned | People with a profile | Split before links | Split after links | Mixed after links | Complete profiles after links |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Tuning | 1,500 | 1,482 | 1,469 | 150 / 150 | 11 | 0 | 0 | 129 / 150 |
+| Validation | 1,000 | 987 | 970 | 199 / 200 | 13 | 0 | 0 | 175 / 200 |
+
+We checked file IDs and profile membership in the packaged web client after encrypted sync against the database of the test Immich instance. For scoring we used the detection closest to the center of each portrait. A split means that the primary subject appeared in multiple groups. A mixed group contains more than one labeled primary subject. A complete profile has every labeled portrait for one subject in a single unmixed group. Incidental faces in the background were not labeled or scored. The amount of splitting can vary with import order and batch size.
+
+On the tuning collection, Immich kept the two siblings separate. The worker published the first 1,000 photos before processing the remaining 500. The final index had 163 source groups and 12 reversible links. The client matched all 1,477 photo and group associations, including secondary faces. Of the 151 resulting profiles, 150 contained a labeled primary subject. Another sync made no edits.
+
+In validation, the client received 213 source groups and 14 reversible links. Those links resolved all 13 split identities. The web client matched all 970 source assignments, and another sync made no edits. Of the 30 portraits without an assignment, 13 had no detection and 17 had a detection without a group. One of the 200 subjects never appeared in People. Zero observed mixed groups on these portraits does not guarantee that relatives or other similar faces will stay separate on a personal library.
+
 ## How grouping works
 
 - [Immich](https://docs.immich.app/features/facial-recognition/) starts with minimum confidence 0.70, maximum recognition distance 0.42 and three matching faces to establish an identity. Some photos may stay unassigned. The worker does not turn every detection into a new profile.

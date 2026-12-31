@@ -10,6 +10,21 @@ On a disposable copy of your Ente deployment, test Museum and the web app from t
 
 You can install the Android and desktop clients before this upgrade. They use Ente's standard People view until the new records exist. No native profiles, names or embeddings are imported or overwritten.
 
+### Review the server change offline
+
+The base for `v1.3.74-plus.1` is [upstream d7115b1](https://github.com/ente/ente/commit/d7115b1ee4e7a98908d029923ed864e3328ae2b9). In the full Git checkout, set `CURRENT` to the exact source tag or commit of the Museum image you already run. The following commands only read Git history.
+
+```sh
+target=v1.3.74-plus.1
+git diff --stat d7115b1ee4e7a98908d029923ed864e3328ae2b9 "$target" -- server/
+git diff --stat "${CURRENT:?Set CURRENT to the installed Museum revision}" "$target" -- server/
+git diff --name-status "$CURRENT" "$target" -- server/migrations/
+```
+
+The first comparison isolates the two Plus files. The others include all upstream differences since your version. Verify that both revisions exist locally and review the migration SQL. An empty diff alone cannot confirm the state of a running database.
+
+Use separate database, object storage, credentials, endpoints and volumes for testing. Disable outgoing notifications and scheduled work on a restored copy. Check ordinary uploads, downloads and deletion on a test account, then check People. Stop the test worker and confirm other clients can still read new photos. Keep an independent restore point for the original system. Reverting the image alone cannot undo a database migration.
+
 ## Start a dedicated worker
 
 On a trusted Linux x86-64 machine, download the [small setup archive](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.1-setup.tar.gz) or check out the matching release. [Verify the archive](../plus/README.md#verify-and-load-a-release) before extracting it. Install Docker with Compose v2 or newer, Python 3, Bash, GnuPG, curl and zstd. Keep the Museum API and object download URLs reachable from containers. A loopback address inside a container refers to that container. Use HTTPS for a remote Museum. The worker only needs outbound access. The Compose file publishes no ports.

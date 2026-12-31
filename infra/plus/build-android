@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source infra/plus/release.env
+keys=${PLUS_KEYS:-${XDG_DATA_HOME:-$HOME/.local/share}/ente-plus/signing}
+dest=${PLUS_OUT:-$PWD/dist/plus}
+mkdir -p "$dest"
+export SIGNING_KEY_PATH=$keys/android.p12 SIGNING_KEY_ALIAS=plus
+SIGNING_KEY_PASSWORD=$(< "$keys/android.password")
+export SIGNING_KEY_PASSWORD SIGNING_STORE_PASSWORD=$SIGNING_KEY_PASSWORD
+test -s "$SIGNING_KEY_PATH"
+if [[ -f mobile/apps/photos/android/key.properties ]]; then
+  echo 'Local android/key.properties would override the Ente Plus signing key.' >&2
+  exit 1
+fi
+if [[ "${PLUS_SKIP_SETUP:-}" != 1 ]]; then
+  (cd mobile && flutter pub get --enforce-lockfile)
+  (cd rust && cargo codegen frb photos)
+fi
+cd mobile/apps/photos
+# Release mode must regenerate the Android plugin registry without dev dependencies.
+flutter build apk --release --flavor plus --target-platform android-arm,android-arm64,android-x64 \
+    --build-name="$PLUS_VERSION" --build-number="$PLUS_BUILD" --dart-define=cronetHttpNoPlay=true
+install -m 644 build/app/outputs/flutter-apk/app-plus-release.apk "$dest/Ente-Plus-$PLUS_VERSION.apk"

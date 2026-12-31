@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Validate the actual package, including native dependencies loaded dynamically.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source infra/plus/release.env
+apk=${1:-${PLUS_OUT:-$PWD/dist/plus}/Ente-Plus-$PLUS_VERSION.apk}
+sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
+if [[ -n "$sdk" && -d "$sdk/build-tools" ]]; then
+    bin=$(find "$sdk/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)
+    PATH="$bin:$PATH"
+fi
+details=$(apksigner verify --print-certs "$apk")
+actual=$(awk '/ certificate SHA-256 digest:/ {print $NF}' <<<"$details" | sort -u)
+if [[ -z "$actual" || "$actual" != "$PLUS_ANDROID_CERT_SHA256" ]]; then
+    echo "Unexpected Android certificate SHA-256: $actual" >&2
+    exit 1
+fi
+package=$(aapt dump badging "$apk" | sed -n '1p')
+if [[ "$package" != "package: name='io.ente.photos.plus' versionCode='$PLUS_BUILD' versionName='$PLUS_VERSION'"* ]]; then
+    echo "Unexpected Android package: $package" >&2
+    exit 1
+fi
+entries=$(unzip -Z -1 "$apk")
+for abi in arm64-v8a armeabi-v7a x86_64; do
+    for lib in app flutter ente_photos_frb onnxruntime sodium; do
+        if ! grep -Fxq "lib/$abi/lib$lib.so" <<<"$entries"; then
+            echo "Missing lib$lib.so for $abi" >&2
+            exit 1
+        fi
+    done
+done
+echo "Verified Android package, version, certificate and native libraries."

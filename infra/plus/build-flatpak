@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source infra/plus/release.env
+dest=${PLUS_OUT:-$PWD/dist/plus}
+repo=${PLUS_FLATPAK_REPO:-$dest/repo}
+keys=${PLUS_KEYS:-${XDG_DATA_HOME:-$HOME/.local/share}/ente-plus/signing}
+key=$(< "$keys/fingerprint")
+base=26.08
+input=desktop/dist/linux-unpacked
+test -x "$input/ente-plus"
+mkdir -p "$dest"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+build=$work/app
+flatpak build-init --base=org.electronjs.Electron2.BaseApp --base-version="$base" \
+    "$build" "$PLUS_ID" org.freedesktop.Sdk org.freedesktop.Platform "$base"
+cp -a "$input" "$build/files/ente-plus"
+rm -f "$build/files/ente-plus/chrome-sandbox"
+cat > "$build/files/bin/ente-plus" <<'LAUNCHER'
+#!/bin/sh
+exec zypak-wrapper /app/ente-plus/ente-plus --ozone-platform-hint=auto "$@"
+LAUNCHER
+chmod +x "$build/files/bin/ente-plus"
+share=$build/files/share
+mkdir -p "$share"/{applications,metainfo}
+# Extract the original PNGs from the desktop ICNS. Flatpak accepts up to 512px.
+node - "$share" "$PLUS_ID" <<'ICONS'
+const fs = require("node:fs");
+const b = fs.readFileSync("desktop/build/icon.icns");
+const [, , share, id] = process.argv;
+for (let at = 8; at < b.length; ) {
+    const size = b.readUInt32BE(at + 4);
+    if (size < 8 || at + size > b.length) throw Error("Invalid ICNS entry");
+    if (["ic11", "ic12", "ic07", "ic08", "ic09"].includes(b.toString("ascii", at, at+4))) {
+        const pixels = b.readUInt32BE(at + 24);
+        const dir = share + "/icons/hicolor/" + pixels + "x" + pixels + "/apps";
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(dir + "/" + id + ".png", b.subarray(at + 8, at + size));
+    }
+    at += size;
+}
+ICONS
+cat >"$share/applications/$PLUS_ID.desktop" <<DESKTOP
+[Desktop Entry]
+Name=Ente Plus
+Comment=Browse, organize and back up your encrypted photos
+Exec=ente-plus %U
+Icon=$PLUS_ID
+Type=Application
+Terminal=false
+StartupWMClass=ente-plus
+Categories=Graphics;Photography;
+MimeType=x-scheme-handler/ente;
+DESKTOP
+cat >"$share/metainfo/$PLUS_ID.metainfo.xml" <<METADATA
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>$PLUS_ID</id>
+  <name>Ente Plus</name>
+  <summary>Back up and browse your encrypted photo library</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="io.github.fariszr"><name>Ente Plus contributors</name></developer>
+  <description><p>Ente Plus is an independent fork of Ente Photos for self-hosted libraries. Sign in to your Ente server, browse albums, search scenes and organize people identified by your private Immich worker.</p></description>
+  <launchable type="desktop-id">$PLUS_ID.desktop</launchable>
+  <url type="homepage">https://github.com/$PLUS_REPOSITORY</url>
+  <releases><release version="$PLUS_VERSION" date="$(date -u +%F)" /></releases>
+</component>
+METADATA
+appstreamcli validate --no-net "$share/metainfo/$PLUS_ID.metainfo.xml"
+appstreamcli compose --prefix=/ --origin="$PLUS_ID" --no-net --components="$PLUS_ID" \
+    --data-dir="$share/app-info/xmls" --icons-dir="$share/app-info/icons" "$build/files"
+flatpak build-finish --command=ente-plus --share=network --share=ipc \
+    --socket=wayland --socket=fallback-x11 --socket=pulseaudio --device=dri \
+    --talk-name=org.freedesktop.secrets --talk-name=org.kde.StatusNotifierWatcher \
+    --filesystem=xdg-pictures --filesystem=xdg-videos --filesystem=xdg-download \
+    --env=ELECTRON_OZONE_PLATFORM_HINT=auto "$build"
+gpg --homedir "$keys/gpg" --export "$key" >"$work/key.gpg"
+test -s "$work/key.gpg"
+flatpak build-export --gpg-homedir="$keys/gpg" --gpg-sign="$key" "$repo" "$build" stable
+flatpak build-update-repo --title="Ente Plus" --gpg-homedir="$keys/gpg" --gpg-sign="$key" \
+    --gpg-import="$work/key.gpg" "$repo"
+url="https://raw.githubusercontent.com/$PLUS_REPOSITORY/flatpak/repo"
+cat >"$dest/Ente-Plus.flatpakref" <<REF
+[Flatpak Ref]
+Title=Ente Plus
+Name=$PLUS_ID
+Branch=stable
+Url=$url
+SuggestRemoteName=ente-plus
+IsRuntime=false
+RuntimeRepo=https://flathub.org/repo/flathub.flatpakrepo
+GPGKey=$(base64 -w0 < "$work/key.gpg")
+REF
+flatpak build-bundle --gpg-keys="$work/key.gpg" --repo-url="$url" \
+    --runtime-repo=https://flathub.org/repo/flathub.flatpakrepo \
+    "$repo" "$dest/Ente-Plus-$PLUS_VERSION-x86_64.flatpak" "$PLUS_ID" stable

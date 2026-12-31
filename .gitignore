@@ -6,3 +6,6 @@
 CLAUDE.local.md
 
 node_modules/
+
+# Local Ente Plus release bundles
+/dist/plus/

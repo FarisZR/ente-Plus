@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Build the Web renderer and Electron's native modules for the Flatpak.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+source infra/plus/release.env
+export NEXT_TELEMETRY_DISABLED=1
+if [[ "${PLUS_SKIP_SETUP:-}" != 1 ]]; then
+    (cd web && npm ci)
+    (cd desktop && npm ci)
+fi
+(cd web && _ENTE_IS_DESKTOP=1 npm run build:photos)
+cd desktop
+rm -rf out
+cp -a ../web/apps/photos/out ./out
+npm run codegen:napi
+./node_modules/.bin/tsc
+./node_modules/.bin/electron-builder --linux dir --x64 --publish never \
+    -c.appId="$PLUS_ID" -c.productName='Ente Plus' -c.linux.executableName=ente-plus \
+    -c.extraMetadata.name=ente-plus -c.extraMetadata.productName='Ente Plus' \
+    -c.extraMetadata.version="$PLUS_VERSION"
