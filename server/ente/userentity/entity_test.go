@@ -13,3 +13,17 @@ func TestLibraryShareEntityValidation(t *testing.T) {
 		t.Fatal("library share ID with a different owner accepted")
 	}
 }
+
+func TestImmichEntityValidation(t *testing.T) {
+	if err := (&EntityDataRequest{Type: Immich}).IsValid(123); err != nil {
+		t.Fatalf("encrypted Immich record rejected: %v", err)
+	}
+
+	id := "immich_chosen"
+	if err := (&EntityDataRequest{Type: Immich, ID: &id}).IsValid(123); err == nil {
+		t.Fatal("client-chosen Immich ID accepted")
+	}
+	if err := (EntityType("immich_v2")).IsValid(); err == nil {
+		t.Fatal("unrecognized entity type accepted")
+	}
+}

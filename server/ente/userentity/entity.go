@@ -16,7 +16,9 @@ const (
 	// Person entity is deprecated and will be removed in the future.
 	Person EntityType = "person"
 	// CGroup replaces Person; its data is gzipped before encryption.
-	CGroup       EntityType = "cgroup"
+	CGroup EntityType = "cgroup"
+	// Immich stores encrypted People snapshots and individual user edits.
+	Immich       EntityType = "immich"
 	SmartAlbum   EntityType = "smart_album"
 	Memory       EntityType = "memory"
 	Contact      EntityType = "contact"
@@ -26,7 +28,7 @@ const (
 
 func (et EntityType) IsValid() error {
 	switch et {
-	case Location, Person, CGroup, SmartAlbum, Memory, Contact, Space, LibraryShare:
+	case Location, Person, CGroup, Immich, SmartAlbum, Memory, Contact, Space, LibraryShare:
 		return nil
 	}
 	return ente.NewBadRequestWithMessage(fmt.Sprintf("Invalid EntityType: %s", et))
@@ -81,6 +83,10 @@ func (edr *EntityDataRequest) IsValid(userID int64) error {
 		return err
 	}
 	switch edr.Type {
+	case Immich:
+		if edr.ID != nil {
+			return ente.NewBadRequestWithMessage("Immich entity IDs are assigned by the server")
+		}
 	case SmartAlbum:
 		if edr.ID == nil {
 			return ente.NewBadRequestWithMessage("ID is required for SmartAlbum entity type")
