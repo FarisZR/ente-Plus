@@ -1,8 +1,12 @@
 # People on Android
 
-Sign in to Ente Plus Photos with your usual self-hosted Ente endpoint. Open **Search** to check for groups from the trusted worker. The app uses your existing Ente session. It needs no Immich URL, token or model downloads.
+Sign in to Ente Plus Photos with your usual self-hosted Ente endpoint. Open **Search**. Android uses your Ente session and talks only to Ente for enhanced face recognition. The trusted worker makes outbound connections to Ente and can stay on a private network. You do not need a public worker address, a second login or a custom Ente server.
 
-Once the worker publishes profiles, **Search → People** shows those groups even if on-device machine learning is off. Until then, the app keeps its standard People behavior. You can keep on-device machine learning enabled for scene search.
+Once the worker publishes profiles, **Search → People** shows those groups even if on-device machine learning is off. Until then, the app keeps its standard People behavior. This integration is disabled for hosted Ente accounts and in local gallery mode.
+
+## Upgrading from v1.3.74-plus.1
+
+The new client leaves the earlier Plus cache untouched during upgrade. It reads profiles and corrections that the worker or migration tool publishes through stock Ente. If you have existing profiles, complete the migration before retiring the old deployment. Open **Search** after migration to fetch the new index. Signing out clears account data on this device, including the old cache.
 
 ## Find and correct people
 
@@ -32,4 +36,10 @@ Android checks for encrypted changes when you enter Search. Tap the refresh icon
 
 After a successful sync, the local index works offline. Opening full-size photos still requires an available local copy or a network connection. Like other Ente user entities, decrypted People data is cached in the app's local database. Use Android's device lock and Ente's app lock to protect access.
 
-Edits need a network connection. Each correction is an independent encrypted record, so a failed multi-photo edit may save some changes. Retry any remaining photos. Android, desktop and web resolve edits in server order. A worker refresh preserves edits for the same Immich person ID. Rebuilding the Immich database or regenerating person IDs can break those associations.
+Edits need a network connection. Each correction is an independent encrypted record, so a failed multi-photo edit may save some changes. Retry any remaining photos. Android, desktop and web resolve edits in server order. A worker refresh preserves edits for the same person ID. Rebuilding the worker database or regenerating person IDs can break those associations.
+
+## Compatibility
+
+Enhanced profiles and edits use Ente’s existing `person` user entity. The app recognizes only encrypted UTF-8 JSON with `namespace` set to `ente-plus.people`, version `v` set to `1`, and `kind` set to `person` or `edit`. The app writes a fresh encrypted edit for each correction. Original Ente profiles use a separate `cgroup` index. The app leaves historical unmarked records alone.
+
+Android saves each page and its sync position together. It checks the last timestamp again on later syncs, including when several changes share that timestamp. On older servers a timestamp shared by 5,000 or more changes may exceed the server’s page limit. In that case Android keeps the previous sync position and cached results so it can retry safely.

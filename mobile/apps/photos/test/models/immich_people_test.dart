@@ -18,7 +18,7 @@ LocalEntityData row(
   int time = 1,
   int owner = 42,
   String? id,
-  EntityType type = EntityType.immich,
+  EntityType type = EntityType.person,
 }) => LocalEntityData(
   id: id ?? "entity-${data['sourceId']}-$time",
   ownerID: owner,
@@ -37,6 +37,7 @@ LocalEntityData person(
   Object? suggested,
 }) => row({
   "v": 1,
+  "namespace": "ente-plus.people",
   "kind": "person",
   "sourceId": id,
   "name": name,
@@ -51,29 +52,35 @@ LocalEntityData edit(ImmichEdit change, {int time = 2, String? id}) =>
     row(change.toJson(), time: time, id: id);
 
 void main() {
-  test("wire format is gzipped and edits only write a single field", () {
-    expect(entityTypeFromString("immich"), EntityType.immich);
-    expect(EntityType.immich.isZipped, isTrue);
-    expect(ImmichEdit.rename(_a, " Sam ").toJson(), {
-      "v": 1,
-      "kind": "edit",
-      "sourceId": _a,
-      "name": "Sam",
-    });
-    expect(ImmichEdit.merge(_b, null).toJson(), {
-      "v": 1,
-      "kind": "edit",
-      "sourceId": _b,
-      "mergeInto": null,
-    });
-    expect(ImmichEdit.exclude(_b, 30, true).toJson(), {
-      "v": 1,
-      "kind": "edit",
-      "sourceId": _b,
-      "fileID": 30,
-      "excluded": true,
-    });
-  });
+  test(
+    "wire format uses ordinary person JSON with a namespaced single edit",
+    () {
+      expect(entityTypeFromString("immich"), EntityType.unknown);
+      expect(EntityType.person.isZipped, isFalse);
+      expect(ImmichEdit.rename(_a, " Sam ").toJson(), {
+        "v": 1,
+        "namespace": "ente-plus.people",
+        "kind": "edit",
+        "sourceId": _a,
+        "name": "Sam",
+      });
+      expect(ImmichEdit.merge(_b, null).toJson(), {
+        "v": 1,
+        "namespace": "ente-plus.people",
+        "kind": "edit",
+        "sourceId": _b,
+        "mergeInto": null,
+      });
+      expect(ImmichEdit.exclude(_b, 30, true).toJson(), {
+        "v": 1,
+        "namespace": "ente-plus.people",
+        "kind": "edit",
+        "sourceId": _b,
+        "fileID": 30,
+        "excluded": true,
+      });
+    },
+  );
 
   test(
     "restoring a former child's match after a merge edits the correct source",
@@ -219,13 +226,16 @@ void main() {
       ImmichPeople.resolve(
         [
           row(payload, owner: 7),
+          row({...payload}..remove("namespace")),
+          row({...payload, "namespace": "ente-plus.people "}),
+          row({...payload, "namespace": "other"}),
           row(payload, type: EntityType.cgroup),
           row({...payload, "v": 2}),
           row({...payload, "fileIDs": "oops"}),
           row({...payload, "sourceId": ""}),
           LocalEntityData(
             id: "broken",
-            type: EntityType.immich,
+            type: EntityType.person,
             data: "{",
             ownerID: 42,
             updatedAt: 1,
@@ -237,6 +247,22 @@ void main() {
       ),
       isNull,
     );
+  });
+
+  test("unmarked and future edits cannot rename or hide a Plus profile", () {
+    final ignored = ImmichEdit.hide(_a, true).toJson();
+    final index = ImmichPeople.resolve(
+      [
+        person(_a, [1], name: "Pat"),
+        row({...ignored}..remove("namespace")),
+        row({...ignored, "v": 2}),
+        row({...ignored, "namespace": "ente-plus.people.x"}),
+        row({...ImmichEdit.rename(_a, "Alex").toJson()}..remove("namespace")),
+      ],
+      42,
+      {1},
+    )!;
+    expect(index.visible.single.name, "Pat");
   });
 
   test("worker refresh never overwrites user edits, ties use entity ID", () {

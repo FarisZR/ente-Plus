@@ -181,8 +181,10 @@ def main():
     require_setup()
     if cmd == "sync":
         return sync(args)[0]
+    if cmd in ("export", "restore"):
+        os.execvp("ente", ["ente", "photos", "enhanced-people", cmd, *args])
     if cmd != "run" or args:
-        raise ValueError("expected setup, sync or run")
+        raise ValueError("expected setup, sync, export, restore or run")
     interval = max(60, int(os.environ.get("SYNC_SECONDS", "300")))
     run(interval)
 

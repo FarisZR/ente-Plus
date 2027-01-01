@@ -4,7 +4,12 @@ import type { ImmichPerson, PeopleState } from "../ml/people";
 import type { LocalUserEntity } from "../user-entity/db";
 
 const fileID = z.int().positive();
-const record = { v: z.literal(1), sourceId: z.guid() };
+export const peopleNamespace = "ente-plus.people";
+const record = {
+    namespace: z.literal(peopleNamespace),
+    v: z.literal(1),
+    sourceId: z.guid(),
+};
 
 const PersonRecord = z.object({
     ...record,
@@ -27,8 +32,11 @@ export const ImmichEditRecord = z.union([
     z.strictObject({ ...edit, fileID, excluded: z.boolean() }),
 ]);
 type Edit = z.infer<typeof ImmichEditRecord>;
-type EditFields<T> = T extends Edit ? Omit<T, "kind" | "v"> : never;
+type EditFields<T> = T extends Edit
+    ? Omit<T, "namespace" | "kind" | "v">
+    : never;
 export type ImmichEdit = EditFields<Edit>;
+export const PeopleRecord = z.union([PersonRecord, ImmichEditRecord]);
 
 interface Overrides {
     name?: string;
@@ -148,15 +156,13 @@ export const readImmichIndex = (entities: LocalUserEntity[]) => {
             a.updatedAt - b.updatedAt ||
             (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
     )) {
-        const person = PersonRecord.safeParse(data);
-        if (person.success) {
-            people.set(person.data.sourceId, person.data);
-            continue;
-        }
-
-        const parsed = ImmichEditRecord.safeParse(data);
+        const parsed = PeopleRecord.safeParse(data);
         if (!parsed.success) continue;
         const change = parsed.data;
+        if (change.kind === "person") {
+            people.set(change.sourceId, change);
+            continue;
+        }
         const current: Overrides = edits.get(change.sourceId) ?? {
             excluded: new Set(),
         };

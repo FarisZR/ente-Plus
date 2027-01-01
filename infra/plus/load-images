@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 source infra/plus/release.env
 if [[ $# == 0 ]]; then
-    echo "Usage: $0 worker | museum web | museum web worker" >&2
+    echo "Usage: $0 worker | web | web worker" >&2
     exit 2
 fi
 root="https://github.com/$PLUS_REPOSITORY/releases/download/v$PLUS_VERSION"
@@ -22,7 +22,7 @@ mkdir -m 700 "$GNUPGHOME"
 gpg --batch --import "$OLDPWD/infra/plus/release-key.asc"
 gpg --batch --verify SHA256SUMS.asc SHA256SUMS
 for component in "$@"; do
-    case "$component" in museum|web|worker) ;; *) echo "Unknown image: $component" >&2; exit 1 ;; esac
+    case "$component" in web|worker) ;; *) echo "Unknown image: $component" >&2; exit 1 ;; esac
     file="Ente-Plus-$component-$PLUS_VERSION-linux-amd64.docker.tar.zst"
     get "$file"
     awk -v file="$file" '$2 == file { print }' SHA256SUMS | sha256sum -c -

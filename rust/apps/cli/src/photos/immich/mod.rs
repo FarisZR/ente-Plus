@@ -22,7 +22,7 @@ use tempfile::NamedTempFile;
 use uuid::Uuid;
 
 use crate::{
-    args::{ImmichArgs, Options},
+    args::{EnhancedPeopleCommand, ImmichArgs, Options},
     output,
 };
 
@@ -35,6 +35,75 @@ struct Binding {
     user_id: i64,
     library: Uuid,
     namespace: Uuid,
+}
+
+pub(super) fn require_self_hosted(origin: &str) -> Result<()> {
+    let url = url::Url::parse(origin)?;
+    let host = url
+        .host_str()
+        .context("missing Ente host")?
+        .trim_end_matches('.');
+    ensure!(
+        !matches!(host, "api.ente.io" | "api.ente.com"),
+        "Enhanced People requires a self-hosted Ente account"
+    );
+    Ok(())
+}
+
+pub(super) async fn transfer(
+    command: EnhancedPeopleCommand,
+    origin: &str,
+    session: &Session,
+    options: &Options,
+) -> Result<()> {
+    ensure!(
+        ml_consent::granted(session).await?,
+        "enable machine learning in Ente Photos before accessing Enhanced People"
+    );
+    match command {
+        EnhancedPeopleCommand::Export {
+            file,
+            legacy_library,
+        } => {
+            let namespace = if let Some(root) = legacy_library {
+                let binding: Binding =
+                    serde_json::from_slice(&fs::read(root.join(".ente-people.json"))?)?;
+                ensure!(
+                    binding.origin == origin && binding.user_id == session.user_id,
+                    "the legacy library belongs to another account or server"
+                );
+                Some(binding.namespace.to_string())
+            } else {
+                None
+            };
+            let backup = ente_photos::immich::export(session, namespace.as_deref()).await?;
+            let parent = file
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new("."));
+            let mut temp = NamedTempFile::new_in(parent)?;
+            temp.write_all(&backup.bytes)?;
+            temp.as_file_mut().sync_data()?;
+            temp.persist_noclobber(&file)
+                .context("save People backup to a new file")?;
+            output::action(
+                options.json,
+                &serde_json::json!({"profiles":backup.profiles,"edits":backup.edits}),
+                &format!(
+                    "Saved {} profiles and {} corrections in an encrypted backup",
+                    backup.profiles, backup.edits
+                ),
+            )
+        }
+        EnhancedPeopleCommand::Restore { file } => {
+            let count = ente_photos::immich::restore(session, &fs::read(file)?).await?;
+            output::action(
+                options.json,
+                &serde_json::json!({"added":count}),
+                &format!("Restored {count} Enhanced People records"),
+            )
+        }
+    }
 }
 
 struct Library {
@@ -224,6 +293,28 @@ struct Report {
     changes: Changes,
 }
 
+async fn load_catalog(session: &Session, root: &Path, library_id: Uuid) -> Result<Catalog> {
+    let checkpoint = root.join(".people-cache");
+    let recovery = root.join(".people-backup");
+    let cached = fs::read(&checkpoint).ok();
+    let catalog = Catalog::load(session, cached.as_deref(), &library_id.to_string())
+        .await
+        .context("read encrypted Enhanced People records from self-hosted Ente")?;
+    drop(cached);
+    // Save recovery before advancing the cursor. A full disk or interruption
+    // must retry the changed page next time. Keep the last nonempty archive.
+    let next = catalog.checkpoint()?;
+    if (next.is_some() || !recovery.try_exists()?)
+        && let Some(backup) = catalog.backup(session)?
+    {
+        save(&recovery, &backup.bytes)?;
+    }
+    if let Some(bytes) = next {
+        save(&checkpoint, &bytes)?;
+    }
+    Ok(catalog)
+}
+
 pub async fn run(
     args: ImmichArgs,
     origin: &str,
@@ -237,15 +328,7 @@ pub async fn run(
     );
     let client = Immich::connect(&args).await?;
     let library = Library::open(&args.library, origin, session.user_id, client.library_id)?;
-    let checkpoint = args.library.join(".people-cache");
-    let cached = fs::read(&checkpoint).ok();
-    let catalog = Catalog::load(session, cached.as_deref())
-        .await
-        .context("read encrypted People records (requires Ente Plus Museum)")?;
-    drop(cached);
-    if let Some(bytes) = catalog.checkpoint()? {
-        save(&checkpoint, &bytes)?;
-    }
+    let catalog = load_catalog(session, &args.library, library.namespace).await?;
     let mut local = library.local_ids()?;
     let skipped: HashSet<i64> = if !args.retry_skipped && library.skipped.try_exists()? {
         serde_json::from_reader(File::open(&library.skipped)?)?
@@ -342,6 +425,11 @@ pub async fn run(
                 "machine learning was disabled during recognition"
             );
             report.changes = catalog.replace(session, people).await?;
+            if report.changes != Changes::default() {
+                // Include published profiles immediately, in the same order
+                // the clients read them, without another full download.
+                load_catalog(session, &args.library, library.namespace).await?;
+            }
         } else if snapshot.len() < previous {
             save(&library.dirty, b"")?;
         }

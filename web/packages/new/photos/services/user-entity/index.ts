@@ -26,7 +26,7 @@ import {
     userEntityDiff,
 } from "./remote";
 
-export type EntityType = "location" | "cgroup" | "immich";
+export type EntityType = "location" | "cgroup";
 
 const RemoteLocationTagData = z.looseObject({
     name: z.string(),
@@ -81,7 +81,6 @@ export const pullUserEntities = async (
     signal?: AbortSignal,
 ) => {
     const entityKey = await getOrCreateEntityKey(type, masterKey, signal);
-    if (!entityKey) return undefined;
 
     let sinceTime = (await savedLatestUpdatedAt(type)) ?? 0;
     let entityByID: Map<string, LocalUserEntity> | undefined;
@@ -114,7 +113,7 @@ export const pullUserEntities = async (
     return entityByID && [...entityByID.values()];
 };
 
-const isGzipped = (type: EntityType) => type != "location";
+const isGzipped = (type: EntityType) => type == "cgroup";
 
 export const addUserEntity = async (
     type: EntityType,
@@ -132,7 +131,6 @@ const encryptedUserEntityData = async (
     masterKey: string,
 ) => {
     const entityKey = await getOrCreateEntityKey(type, masterKey);
-    if (!entityKey) throw new Error("Missing user entity key");
 
     const json = JSON.stringify(data);
     const bytes = isGzipped(type)
@@ -172,10 +170,6 @@ const getOrCreateEntityKey = async (
         return result;
     }
 
-    // Only the trusted worker creates this key. An ordinary Ente account must
-    // never opt in simply because a client checked for a new index.
-    if (type == "immich") return undefined;
-
     // As a sanity check, generate the key but immediately encrypt it as if it
     // were fetched from remote and then try to decrypt it before doing anything
     // with it.
@@ -195,7 +189,7 @@ const generateEncryptedEntityKey = async (masterKey: string) => {
     return { encryptedKey: encryptedData, header: nonce };
 };
 
-const decryptEntityKey = async (
+export const decryptEntityKey = async (
     remote: RemoteUserEntityKey,
     masterKey: string,
 ) =>

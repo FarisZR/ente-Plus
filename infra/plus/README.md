@@ -1,6 +1,6 @@
 # Building and updating Ente Plus
 
-Each release uses one Git tag, one Android APK, a signed Flatpak remote and three versioned Docker archives. The Linux app and container archives target x86-64. The APK includes 32-bit ARM, 64-bit ARM and x86-64 native libraries. Android selects the correct ABI at install time. The phone package is `io.ente.photos.plus` and the Linux app ID is `io.github.FarisZR.EntePlus`. App updates do not deploy services.
+Each release uses one Git tag, one Android APK, a signed Flatpak remote and two versioned Docker archives for the web app and private worker. The Linux app and container archives target x86-64. The APK includes 32-bit ARM, 64-bit ARM and x86-64 native libraries. Android selects the correct ABI at install time. The phone package is `io.ente.photos.plus` and the Linux app ID is `io.github.FarisZR.EntePlus`. App updates do not deploy services.
 
 ## Verify and load a release
 
@@ -25,11 +25,11 @@ With Docker, GnuPG, curl and zstd installed, the helper fetches the signed manif
 # On a trusted worker machine
 infra/plus/load-images worker
 
-# On a separate test host for Museum and the web apps
-infra/plus/load-images museum web
+# On a host serving the optional Plus web apps
+infra/plus/load-images web
 ```
 
-This creates local tags such as `ente-plus/museum:1.3.74-plus.1`, `ente-plus/web:1.3.74-plus.1` and `ente-plus/worker:1.3.74-plus.1`. The loader starts no services. Use your normal Ente configuration. The web image expects `ENTE_API_ORIGIN` to point to Museum. The [worker guide](../immich/README.md) explains the separate trusted stack. Never send private credentials to a release builder.
+This creates local tags such as `ente-plus/web:1.3.74-plus.2` and `ente-plus/worker:1.3.74-plus.2`. The loader starts no services. Use your normal Ente configuration. The web image expects `ENTE_API_ORIGIN` to point to Museum. The [worker guide](../immich/README.md) explains the separate trusted stack. Never send private credentials to a release builder.
 
 ## Build from a clean checkout
 
@@ -42,7 +42,6 @@ infra/plus/create-signing-keys
 infra/plus/build-android
 infra/plus/build-desktop
 infra/plus/build-flatpak
-docker build -f server/Dockerfile -t ente-plus/museum:local server
 docker build -f web/Dockerfile -t ente-plus/web:local .
 docker build -f infra/immich/Dockerfile -t ente-plus/worker:local .
 infra/plus/package-images
@@ -65,6 +64,7 @@ From the repository root, run these checks with the corresponding development en
 (cd rust && cargo test --locked -p ente-photos --lib)
 (cd rust && cargo test --locked -p ente-cli --features museum,immich immich)
 (cd mobile/apps/photos && flutter test --no-pub \
+  test/services/people_entity_store_test.dart \
   test/models/immich_people_test.dart test/services/immich_people_service_test.dart \
   test/ui/viewer/people/immich_people_test.dart test/services/immich_indexing_test.dart \
   test/module/download/thumbnail_queue_test.dart test/services/album_photo_sort_test.dart \

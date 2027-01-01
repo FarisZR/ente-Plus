@@ -18,6 +18,7 @@ def museum_origin(value):
     if not (
         parsed.scheme == "https"
         and parsed.hostname
+        and parsed.hostname.rstrip(".").lower() not in ("api.ente.io", "api.ente.com")
         and not parsed.username
         and not parsed.password
         and not parsed.query
@@ -27,7 +28,7 @@ def museum_origin(value):
         and re.fullmatch(r"https://(?:[A-Za-z0-9._-]+|\[[A-Fa-f0-9:]+\])(?::[0-9]+)?/?", value)
     ):
         raise argparse.ArgumentTypeError(
-            "enter only the HTTPS origin of Museum, such as https://api.example.org"
+            "enter only the HTTPS origin of your self-hosted Museum, such as https://api.example.org"
         )
     return value.rstrip("/")
 

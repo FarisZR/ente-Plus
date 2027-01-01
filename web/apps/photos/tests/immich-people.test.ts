@@ -32,6 +32,7 @@ const person = (
     id: `worker-${sourceId}`,
     updatedAt: 1,
     data: {
+        namespace: "ente-plus.people",
         v: 1,
         kind: "person",
         sourceId,
@@ -50,13 +51,40 @@ const edit = (
 ): LocalUserEntity => ({
     id,
     updatedAt,
-    data: { v: 1, kind: "edit", sourceId, ...fields },
+    data: {
+        namespace: "ente-plus.people",
+        v: 1,
+        kind: "edit",
+        sourceId,
+        ...fields,
+    },
 });
 
 const project = (...rows: LocalUserEntity[]) =>
     projectImmichPeople(readImmichIndex(rows), library());
 
 describe("Synced People", () => {
+    test("requires an exact namespace on both profiles and edits", () => {
+        for (const namespace of [
+            undefined,
+            null,
+            "ente-plus.people ",
+            "other",
+            1,
+        ]) {
+            const state = project(
+                person(a, [1], { name: "Alex" }),
+                person(b, [2], { namespace }),
+                edit(a, { name: "Old name", namespace }),
+                edit(a, { hidden: true, namespace }),
+                edit(a, { mergeInto: b, namespace }),
+            );
+            expect(state.people).toHaveLength(1);
+            expect(state.people[0]).toMatchObject({ id: a, name: "Alex" });
+            expect(state.immich?.corrections).toEqual([]);
+        }
+    });
+
     test("limits matches, counts and portraits to current, visible Ente files", () => {
         const index = readImmichIndex([
             person(a, [1, 2, 3, 4, 5, 6, 8, 1], { avatarFileID: 3 }),

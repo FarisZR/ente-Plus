@@ -957,7 +957,7 @@ With `--json`, storage values are in bytes. `usedStorage`, `storageLimit` and `r
 
 ## Sync a private Immich face index
 
-The Ente Plus build with the `immich` feature includes an optional trusted client. The [worker guide](https://github.com/FarisZR/ente-Plus/tree/main/infra/immich) describes the dedicated Immich instance, the additional encrypted entity on Museum and the data stored outside Ente. Use that stack for the normal setup.
+The Ente Plus build with the `immich` feature includes an optional trusted client. The [worker guide](https://github.com/FarisZR/ente-Plus/tree/main/infra/immich) describes the dedicated Immich instance, the marked encrypted records on stock self-hosted Museum and the data stored outside Ente. Use that stack for the normal setup.
 
 For a manual pass, sign in to a test Photos account on your own Museum endpoint, enable machine learning in Photos, then run
 
@@ -970,3 +970,14 @@ ente photos immich --library /private/ente-previews \
 The directory must start empty and be mounted read-only as `/library` in the dedicated Immich service. A lock binds it to the Ente origin, account and external library. The API key needs `asset.read`, `face.read`, `person.read`, `library.read`, `library.update` and `queue.read`. Use the separate `--face-reader` option only with the restricted `ente_face_reader` PostgreSQL service configured by the Compose stack.
 
 Each pass downloads originals in memory, writes JPEG previews, removes ineligible previews and asks Immich to scan changes. Originals in Ente are never changed. Results appear once Immich finishes processing. A null `people` value indicates pending work. Repeat with `--batch-size 0` to publish a completed batch without importing more photos. `--retry-skipped` retries previews previously skipped for decoding or size limits. Failed downloads retry on the next pass.
+
+### Back up and restore Enhanced People
+
+The worker saves an encrypted copy of the last nonempty Plus index in `.people-backup` under its library path. For a fresh export, sign in with the same self-hosted Photos account and use a new file. Stop the polling worker and other edits before restoring. Keep the original library and database backups to preserve recognition IDs.
+
+```sh
+ente photos enhanced-people export /private/people.backup
+ente photos enhanced-people restore /private/people.backup
+```
+
+Exports include profiles, portraits and ordered corrections. The same account master key is required to decrypt them. Restore adds only missing records following an exact matching history. It refuses conflicting data and does not change native Ente profiles. To migrate only the Plus .1 server extension, use `export /private/legacy.backup --legacy-library /private/ente-previews` while the old server and original library are still available.

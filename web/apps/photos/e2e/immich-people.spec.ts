@@ -8,7 +8,6 @@ import {
 } from "ente-base/crypto/libsodium";
 import type { EncryptedBoxB64 } from "ente-base/crypto/types";
 import { randomUUID } from "node:crypto";
-import { gunzipSync, gzipSync } from "node:zlib";
 import { createAccount, signUp } from "../../../e2e/fixtures/account";
 import { expect, test } from "../../../e2e/fixtures/test";
 import { signInWithPQToken } from "./account";
@@ -82,7 +81,7 @@ const uploadPhotos = async (page: Page) => {
     return { ids, avatar: photos[0]! };
 };
 
-// Exercise the real key, gzip, blob encryption and user-entity endpoints. The
+// Exercise the real key, UTF-8 JSON, blob encryption and user-entity endpoints. The
 // fixture acts as the worker for this test account, with no ML model dependency.
 const worker = async (page: Page, initial: Response) => {
     const headers = initial.request().headers();
@@ -106,7 +105,7 @@ const worker = async (page: Page, initial: Response) => {
     await page.request.post(`${api}/user-entity/key/ensure`, {
         ...options,
         data: {
-            type: "immich",
+            type: "person",
             encryptedKey: box.encryptedData,
             header: box.nonce,
         },
@@ -119,6 +118,7 @@ const worker = async (page: Page, initial: Response) => {
         id?: string,
     ) => {
         const person = {
+            namespace: "ente-plus.people",
             v: 1,
             kind: "person",
             sourceId,
@@ -128,12 +128,15 @@ const worker = async (page: Page, initial: Response) => {
             avatarMime: "image/jpeg",
             avatarFileID: fileIDs[0],
         };
-        const blob = await encryptBlob(gzipSync(JSON.stringify(person)), key);
+        const blob = await encryptBlob(
+            Buffer.from(JSON.stringify(person)),
+            key,
+        );
         const response = await page.request.fetch(`${api}/user-entity/entity`, {
             ...options,
             method: id ? "PUT" : "POST",
             data: {
-                type: "immich",
+                type: "person",
                 id,
                 encryptedData: blob.encryptedData,
                 header: blob.decryptionHeader,
@@ -146,7 +149,7 @@ const worker = async (page: Page, initial: Response) => {
             `${api}/user-entity/entity/diff`,
             {
                 ...options,
-                params: { type: "immich", sinceTime: 0, limit: 500 },
+                params: { type: "person", sinceTime: 0, limit: 500 },
             },
         );
         const { diff } = (await response.json()) as {
@@ -158,7 +161,7 @@ const worker = async (page: Page, initial: Response) => {
                     { encryptedData, decryptionHeader: header },
                     key,
                 );
-                return JSON.parse(gunzipSync(data).toString()) as {
+                return JSON.parse(new TextDecoder().decode(data)) as {
                     kind: string;
                 };
             }),
@@ -179,7 +182,7 @@ test("synced People work without desktop ML and edits survive worker refresh and
             const url = new URL(response.url());
             return (
                 url.pathname === "/user-entity/key" &&
-                url.searchParams.get("type") === "immich"
+                url.searchParams.get("type") === "person"
             );
         }),
         signUp(page, account).then(() =>
@@ -202,6 +205,9 @@ test("synced People work without desktop ML and edits survive worker refresh and
     await publish(secondId, [ids[2]!], "");
     await page.goto("/gallery");
     await button(page, "People").click();
+    await expect(
+        page.getByText("Enhanced face recognition", { exact: true }),
+    ).toBeVisible();
     const unnamed = page.getByRole("button", {
         name: /Unnamed person.*2 photos/,
     });
@@ -217,7 +223,13 @@ test("synced People work without desktop ML and edits survive worker refresh and
     await nameDialog.getByRole("button", { name: "Add", exact: true }).click();
     await expect(nameDialog).toBeHidden();
     expect(await readEdits()).toEqual([
-        { v: 1, kind: "edit", sourceId, name: profileName },
+        {
+            namespace: "ente-plus.people",
+            v: 1,
+            kind: "edit",
+            sourceId,
+            name: profileName,
+        },
     ]);
 
     await publish(sourceId, ids.slice(0, 2), avatar, workerID);
@@ -243,7 +255,7 @@ test("synced People work without desktop ML and edits survive worker refresh and
         let blocked = false;
         await other.route("**/user-entity/**", (route) => {
             const url = new URL(route.request().url());
-            if (url.searchParams.get("type") !== "immich")
+            if (url.searchParams.get("type") !== "person")
                 return route.continue();
             blocked = true;
             return route.abort();
@@ -289,10 +301,34 @@ test("synced People work without desktop ML and edits survive worker refresh and
         await button(other, "Show person").click();
         await expect(single).toBeVisible();
         expect((await readEdits()).slice(-4)).toEqual([
-            { v: 1, kind: "edit", sourceId: secondId, mergeInto: sourceId },
-            { v: 1, kind: "edit", sourceId: secondId, mergeInto: null },
-            { v: 1, kind: "edit", sourceId: secondId, hidden: true },
-            { v: 1, kind: "edit", sourceId: secondId, hidden: false },
+            {
+                namespace: "ente-plus.people",
+                v: 1,
+                kind: "edit",
+                sourceId: secondId,
+                mergeInto: sourceId,
+            },
+            {
+                namespace: "ente-plus.people",
+                v: 1,
+                kind: "edit",
+                sourceId: secondId,
+                mergeInto: null,
+            },
+            {
+                namespace: "ente-plus.people",
+                v: 1,
+                kind: "edit",
+                sourceId: secondId,
+                hidden: true,
+            },
+            {
+                namespace: "ente-plus.people",
+                v: 1,
+                kind: "edit",
+                sourceId: secondId,
+                hidden: false,
+            },
         ]);
 
         // A stale worker record must never bring back hidden or trashed files.

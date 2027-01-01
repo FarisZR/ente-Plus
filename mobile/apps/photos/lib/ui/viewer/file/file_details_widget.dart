@@ -207,7 +207,7 @@ class _FileDetailsWidgetState extends State<FileDetailsWidget> {
     if (file.isUploaded &&
         !file.isTrash &&
         !file.isDeviceTrash &&
-        peopleService.hasLocalIndex) {
+        peopleService.canCheckIndex) {
       fileDetailsTiles.add(
         ImmichDirectoryBuilder(
           service: peopleService,

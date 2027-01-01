@@ -24,6 +24,7 @@ class ImmichEdit {
     : _change = {"fileID": fileID, "excluded": excluded};
 
   Map<String, dynamic> toJson() => {
+    "namespace": ImmichPeople.namespace,
     "v": 1,
     "kind": "edit",
     "sourceId": sourceId,
@@ -53,6 +54,32 @@ class ImmichPerson {
 }
 
 class ImmichPeople {
+  static const namespace = "ente-plus.people";
+
+  // "person" is shared with historical Ente records. Never infer ownership
+  // from a familiar-looking name, UUID or list of photos.
+  static bool _validEnvelope(Map<String, dynamic> data) =>
+      data["namespace"] == namespace &&
+      data["v"] is int &&
+      data["v"] == 1 &&
+      data["sourceId"] is String &&
+      _sourceId.hasMatch(data["sourceId"] as String);
+
+  static bool supports(Object? data) {
+    if (data is! Map<String, dynamic>) return false;
+    if (data["kind"] == "person") return isWorkerProfile(data);
+    if (data["kind"] != "edit" || !_validEnvelope(data)) return false;
+    // Exactly one change in addition to the four envelope fields.
+    return switch (data) {
+      {"name": String()} || {"hidden": bool()} => data.length == 5,
+      {"mergeInto": final String? target} =>
+        data.length == 5 && (target == null || _sourceId.hasMatch(target)),
+      {"fileID": final int id, "excluded": bool()} =>
+        data.length == 6 && id > 0,
+      _ => false,
+    };
+  }
+
   final List<ImmichPerson> visible;
   final List<ImmichPerson> hidden;
   final List<ImmichPerson> removed;
@@ -97,16 +124,13 @@ class ImmichPeople {
   /// A diff cursor alone can represent tombstones or user edits.
   static bool isWorkerProfile(Object? data) {
     if (data is! Map<String, dynamic> ||
-        data["v"] != 1 ||
+        !_validEnvelope(data) ||
         data["kind"] != "person") {
       return false;
     }
-    final id = data["sourceId"];
     final ids = data["fileIDs"];
     final cover = data["avatarFileID"];
-    return id is String &&
-        _sourceId.hasMatch(id) &&
-        ids is List &&
+    return ids is List &&
         ids.every((id) => id is int && id > 0) &&
         data["name"] is String &&
         data["avatar"] is String &&
@@ -127,7 +151,7 @@ class ImmichPeople {
     final ordered =
         rows
             .where(
-              (row) => row.type == EntityType.immich && row.ownerID == ownerID,
+              (row) => row.type == EntityType.person && row.ownerID == ownerID,
             )
             .toList()
           ..sort((a, b) {
@@ -141,12 +165,10 @@ class ImmichPeople {
       } on FormatException {
         continue;
       }
-      if (data is! Map<String, dynamic> || data["v"] != 1) continue;
-      final id = data["sourceId"];
-      if (id is! String || !_sourceId.hasMatch(id)) continue;
+      if (data is! Map<String, dynamic> || !supports(data)) continue;
+      final id = data["sourceId"] as String;
       switch (data["kind"]) {
         case "person":
-          if (!isWorkerProfile(data)) continue;
           snapshots[id] = _Snapshot(data);
         case "edit":
           edits.putIfAbsent(id, _Edits.new).apply(data, manualEndpoints);
@@ -317,15 +339,12 @@ class _Edits {
   final excluded = <int>{};
 
   void apply(Map<String, dynamic> data, Set<String> manualEndpoints) {
-    // Strict v1 edits carry exactly one change in addition to the three
-    // envelope fields. A malformed multi-field write must not hide a group.
     switch (data) {
-      case {"name": final String value} when data.length == 4:
+      case {"name": final String value}:
         name = value.trim();
-      case {"hidden": final bool value} when data.length == 4:
+      case {"hidden": final bool value}:
         hidden = value;
-      case {"mergeInto": final String? value}
-          when data.length == 4 && (value == null || _sourceId.hasMatch(value)):
+      case {"mergeInto": final String? value}:
         final source = data["sourceId"] as String;
         if (value == source) return;
         // A previous separation is a durable veto, including after the
@@ -333,8 +352,7 @@ class _Edits {
         manualEndpoints.add(source);
         if (value != null) manualEndpoints.add(value);
         mergeInto = value;
-      case {"fileID": final int id, "excluded": final bool value}
-          when data.length == 5 && id > 0:
+      case {"fileID": final int id, "excluded": final bool value}:
         if (value) {
           excluded.add(id);
         } else {

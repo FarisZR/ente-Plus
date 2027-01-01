@@ -7,9 +7,9 @@ dest=${PLUS_OUT:-$PWD/dist/plus}
 mkdir -p "$dest"
 container=(docker)
 if [[ "${PLUS_SUDO:-}" == 1 ]]; then container=(sudo -n docker); fi
-if [[ $# == 0 ]]; then set -- museum web worker; fi
+if [[ $# == 0 ]]; then set -- web worker; fi
 for component in "$@"; do
-    case "$component" in museum|web|worker) ;; *) echo "Unknown image: $component" >&2; exit 1 ;; esac
+    case "$component" in web|worker) ;; *) echo "Unknown image: $component" >&2; exit 1 ;; esac
     image="ente-plus/$component"
     [[ "$("${container[@]}" image inspect --format '{{.Os}}/{{.Architecture}}' "$image:local")" == linux/amd64 ]]
     file="$dest/Ente-Plus-$component-$PLUS_VERSION-linux-amd64.docker.tar.zst"

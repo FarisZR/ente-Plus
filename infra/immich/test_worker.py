@@ -87,3 +87,26 @@ class DiskTests(TestCase):
             command = run.call_args.args[0]
             self.assertEqual(command[command.index("--batch-size") + 1], "0")
             self.assertEqual(worker.sync([], publish_only=True)[0], 0)
+
+
+class RecoveryTests(TestCase):
+    def test_backup_commands_use_the_paired_account_without_starting_recognition(self):
+        for args in (["export", "/state/current.backup"],
+                     ["export", "/state/old.backup", "--legacy-library", "/library"],
+                     ["restore", "/state/current.backup"]):
+            with (
+                self.subTest(command=args[0]),
+                patch.object(worker.os, "umask"),
+                patch.object(worker.sys, "argv", ["worker.py", *args]),
+                patch.object(worker, "require_setup") as authorize,
+                patch.object(worker, "provision") as provision,
+                patch.object(worker.os, "execvp", side_effect=SystemExit) as execute,
+                self.assertRaises(SystemExit),
+            ):
+                try:
+                    worker.main()
+                finally:
+                    authorize.assert_called_once_with()
+                    provision.assert_not_called()
+                    execute.assert_called_once_with(
+                        "ente", ["ente", "photos", "enhanced-people", *args])

@@ -10,7 +10,7 @@ export GNUPGHOME=$keys/gpg
 cmp <(gpg --armor --export "$key") infra/plus/release-key.asc
 cd "${PLUS_OUT:-$PWD/dist/plus}"
 sha256sum "Ente-Plus-$PLUS_VERSION.apk" "Ente-Plus-$PLUS_VERSION-x86_64.flatpak" \
-    Ente-Plus.flatpakref "Ente-Plus-$PLUS_VERSION-setup.tar.gz" Ente-Plus-{museum,web,worker}-"$PLUS_VERSION"-linux-amd64.docker.tar.zst \
+    Ente-Plus.flatpakref "Ente-Plus-$PLUS_VERSION-setup.tar.gz" Ente-Plus-{web,worker}-"$PLUS_VERSION"-linux-amd64.docker.tar.zst \
     > SHA256SUMS
 gpg --batch --yes --local-user "$key" --armor --detach-sign SHA256SUMS
 gpg --batch --verify SHA256SUMS.asc SHA256SUMS

@@ -2,31 +2,16 @@ import "dart:async";
 import "dart:convert";
 
 import "package:flutter_test/flutter_test.dart";
-import "package:photos/gateways/entity/entity_gateway.dart";
-import "package:photos/gateways/entity/models/key.dart";
 import "package:photos/gateways/entity/models/type.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
-import "package:photos/services/entity_service.dart";
 import "package:photos/services/immich_people_service.dart";
-import "package:shared_preferences/shared_preferences.dart";
+import "package:photos/services/people_entity_store.dart";
 
 const _source = "00000000-0000-4000-8000-000000000001";
 
-class _NoKeyGateway extends Fake implements EntityGateway {
-  @override
-  Future<EntityKey> getKey(EntityType type) async {
-    expect(type, EntityType.immich);
-    throw EntityKeyNotFound();
-  }
-
-  @override
-  Future<void> createKey(EntityType entityType, String encKey, String header) =>
-      fail("Only the worker may provision an Immich key");
-}
-
-class _Entities extends Fake implements EntityService {
+class _Entities extends Fake implements PeopleEntityStore {
   int cursor = 0;
   int pulls = 0;
   int reads = 0;
@@ -43,10 +28,11 @@ class _Entities extends Fake implements EntityService {
       LocalEntityData(
         id: "worker",
         ownerID: 42,
-        type: EntityType.immich,
+        type: EntityType.person,
         updatedAt: cursor,
         data: jsonEncode({
           "kind": "person",
+          "namespace": "ente-plus.people",
           "v": 1,
           "sourceId": _source,
           "name": "",
@@ -59,57 +45,54 @@ class _Entities extends Fake implements EntityService {
   }
 
   @override
-  int lastSyncTime(EntityType type) {
-    expect(type, EntityType.immich);
-    return cursor;
-  }
-
-  @override
-  Future<List<LocalEntityData>> getEntities(EntityType type) async {
-    expect(type, EntityType.immich);
+  Future<List<LocalEntityData>> read(int owner) async {
     reads++;
-    return List.of(rows);
+    return rows.where((row) => row.ownerID == owner).toList();
   }
 
   @override
-  Future<int> syncEntity(EntityType type) async {
-    expect(type, EntityType.immich);
+  Future<void> sync(
+    int owner, {
+    required void Function() checkSession,
+    required void Function() onChange,
+  }) async {
     pulls++;
     if (offline) throw StateError("offline");
     if (hold != null) await hold!.future;
+    checkSession();
     if (deleteOnSync) {
       rows.clear();
       cursor++;
-      return 0;
+      onChange();
+      return;
     }
-    if (cursor != 0) return 0;
+    if (cursor != 0) return;
     seed();
-    return 1;
+    onChange();
   }
 
   @override
-  Future<LocalEntityData> addOrUpdate(
-    EntityType type,
-    Map<String, dynamic> jsonMap, {
-    String? id,
-    bool addWithCustomID = false,
-    int? expectedUpdatedAt,
+  Future<void> append(
+    int owner,
+    Iterable<ImmichEdit> edits, {
+    required void Function() checkSession,
+    required void Function() onChange,
   }) async {
-    expect(type, EntityType.immich);
-    expect(id, isNull);
-    expect(addWithCustomID, isFalse);
-    expect(expectedUpdatedAt, isNull);
-    if (failAfter == writes.length) throw StateError("offline");
-    writes.add(jsonMap);
-    final row = LocalEntityData(
-      id: "edit-${writes.length}",
-      type: type,
-      data: jsonEncode(jsonMap),
-      updatedAt: cursor + writes.length,
-      ownerID: 42,
-    );
-    rows.add(row);
-    return row;
+    for (final edit in edits) {
+      checkSession();
+      if (failAfter == writes.length) throw StateError("offline");
+      writes.add(edit.toJson());
+      rows.add(
+        LocalEntityData(
+          id: "edit-${writes.length}",
+          type: EntityType.person,
+          data: jsonEncode(edit.toJson()),
+          updatedAt: cursor + writes.length,
+          ownerID: owner,
+        ),
+      );
+      onChange();
+    }
   }
 }
 
@@ -154,21 +137,35 @@ void main() {
     },
   );
 
-  test("the entity service never provisions a missing worker key", () async {
-    SharedPreferences.setMockInitialValues({});
-    final store = EntityService(
-      await SharedPreferences.getInstance(),
-      _NoKeyGateway(),
-    );
+  test(
+    "logout invalidates an in-flight page even on the same numeric user ID",
+    () async {
+      entities.hold = Completer<void>();
+      final first = service.sync();
+      service.clearSession();
+      entities.hold!.complete();
+      expect(await first, isFalse);
+      expect(entities.rows, isEmpty);
+      expect(service.cached, isNull);
+      expect(await service.sync(), isTrue);
+      expect(entities.pulls, 2);
+    },
+  );
+
+  test("only known worker IDs can be edited", () async {
+    entities.seed();
     await expectLater(
-      store.getOrCreateEntityKey(EntityType.immich),
-      throwsA(isA<EntityKeyNotFound>()),
+      service.save(42, [
+        ImmichEdit.hide("00000000-0000-4000-8000-000000000099", true),
+      ]),
+      throwsStateError,
     );
+    expect(entities.writes, isEmpty);
   });
 
   test("cold cache reads do not touch the network or create keys", () async {
     expect(await service.read(), isNull);
-    expect(entities.reads, 0);
+    expect(entities.reads, 1);
     expect(entities.pulls, 0);
     owner = null;
     expect(await service.sync(), isFalse);

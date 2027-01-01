@@ -4,30 +4,17 @@ This is an optional additional Ente Photos client for **one account on one trust
 
 **The worker can read your photos.** The private volumes include the Ente session and local vault key, previews, derived thumbnails, the face database and its backups. The worker is inside your trust boundary. Keep this stack and its backups on encrypted, access-controlled storage. Do not mount an existing Immich instance, publish its ports or put worker credentials in Git. Mounting the same private data into a second host extends that trust to the second host.
 
-## Server prerequisite
+## Server and client compatibility
 
-On a disposable copy of your Ente deployment, test Museum and the web app from the same Ente Plus release. Keep your existing service configuration and endpoint URLs. The Plus change admits one additional encrypted user entity called `immich`. It uses the existing key and diff APIs. The feature adds no Ente tables. A newer upstream Museum may still bring **unrelated database migrations**. Back up the database, keys, configuration and photo storage and verify a restore before a real upgrade. For a pinned older server, inspect the [small Museum change](https://github.com/FarisZR/ente-Plus/commit/38b8a15bad) and verify that the pinned version supports key creation via `/user-entity/key/ensure`, ordered diffs and conditional updates.
+Use your existing self-hosted Ente server. No Museum image, database migration, public worker address or inbound port is required. The worker uses Museum's encrypted `person` user entities, including `/user-entity/key/ensure`, the ordered entity diff and conditional updates. Use Ente Plus `1.3.74-plus.2` or later on devices that should show these groups. The optional Plus web image is a browser client. Running it does not change the API server.
 
-You can install the Android and desktop clients before this upgrade. They use Ente's standard People view until the new records exist. No native profiles, names or embeddings are imported or overwritten.
+Modern Ente stores its People data in `cgroup`. Plus leaves those profiles and all unmarked historical `person` records untouched. Plus only processes its own authenticated records with `namespace` set to `ente-plus.people` and version `v` set to `1`. The worker writes profiles and the apps append independent corrections. Standard clients can still browse photos and albums, but they do not display the enhanced index. Native names and edits do not automatically transfer between indexes.
 
-### Review the server change offline
-
-The base for `v1.3.74-plus.1` is [upstream d7115b1](https://github.com/ente/ente/commit/d7115b1ee4e7a98908d029923ed864e3328ae2b9). In the full Git checkout, set `CURRENT` to the exact source tag or commit of the Museum image you already run. The following commands only read Git history.
-
-```sh
-target=v1.3.74-plus.1
-git diff --stat d7115b1ee4e7a98908d029923ed864e3328ae2b9 "$target" -- server/
-git diff --stat "${CURRENT:?Set CURRENT to the installed Museum revision}" "$target" -- server/
-git diff --name-status "$CURRENT" "$target" -- server/migrations/
-```
-
-The first comparison isolates the two Plus files. The others include all upstream differences since your version. Verify that both revisions exist locally and review the migration SQL. An empty diff alone cannot confirm the state of a running database.
-
-Use separate database, object storage, credentials, endpoints and volumes for testing. Disable outgoing notifications and scheduled work on a restored copy. Check ordinary uploads, downloads and deletion on a test account, then check People. Stop the test worker and confirm other clients can still read new photos. Keep an independent restore point for the original system. Reverting the image alone cannot undo a database migration.
+Ente marks `person` as deprecated. Test future server upgrades with a separate account and keep [the encrypted backup](#backup-and-recovery) before upgrading. An incompatible server may prevent fresh sync. The archive keeps your data available to a future importer. A converter for ordinary Ente clients is outside this release.
 
 ## Start a dedicated worker
 
-On a trusted Linux x86-64 machine, download the [small setup archive](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.1-setup.tar.gz) or check out the matching release. [Verify the archive](../plus/README.md#verify-and-load-a-release) before extracting it. Install Docker with Compose v2 or newer, Python 3, Bash, GnuPG, curl and zstd. Keep the Museum API and object download URLs reachable from containers. A loopback address inside a container refers to that container. Use HTTPS for a remote Museum. The worker only needs outbound access. The Compose file publishes no ports.
+On a trusted Linux x86-64 machine, download the [small setup archive](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.2-setup.tar.gz) or check out the matching release. [Verify the archive](../plus/README.md#verify-and-load-a-release) before extracting it. Install Docker with Compose v2 or newer, Python 3, Bash, GnuPG, curl and zstd. Keep the Museum API and object download URLs reachable from containers. A loopback address inside a container refers to that container. Use HTTPS for a remote Museum. The worker only needs outbound access. The Compose file publishes no ports.
 
 1. With the Photos account you want to index, enable machine learning in Ente. The worker checks account consent before reading previews and again before publication. Disabling consent stops new passes. It does not erase existing data.
 2. From the extracted directory or repository root, load the worker image from the signed release. Replace the example URL with your Museum API origin.
@@ -71,4 +58,44 @@ Only the initial setup reads `FACE_MODEL`. Avoid changing model families or forc
 
 Use `docker compose --profile worker stop` to pause all processing, including queued jobs. Use `docker compose --profile worker down` to remove containers while retaining volumes. To retire a worker, revoke its session in Ente, stop all services, and securely remove or retain all state and backups under your storage policy. Restoring one volume alone can break the account binding. Preserve the volume set, `.env` and any private bind mount together.
 
-For upgrades, load the release images before changing `WORKER_IMAGE`. Test with a separate account and stack first. The reader view targets the pinned Immich schema. Keep the Compose file, worker and Immich versions together. If `prepare-reader` fails, inspect its logs and verify the image versions. If jobs fail or a model cannot be downloaded, inspect `docker compose logs immich-machine-learning immich-server`. A partial scan leaves the previous profiles intact. Never reset a working face database to fix a login failure.
+For upgrades, load the worker image before changing `WORKER_IMAGE`. Test with a separate account and stack first. The reader view targets the pinned Immich schema. Keep the Compose file, worker and Immich versions together. If `prepare-reader` fails, inspect its logs and verify the image versions. If jobs fail or a model cannot be downloaded, inspect `docker compose logs immich-machine-learning immich-server`. A partial scan leaves the previous profiles intact. Never reset a working face database to fix a login failure.
+
+## Backup and recovery
+
+Back up the complete private volume set and configuration, including the original face database and library marker. A new face database can assign different person IDs. The portable copy contains the Plus profiles, small portraits, file associations and ordered edits. It excludes original photos, native Ente profiles and the recognition engine's embeddings. It requires the same Ente account and master key to decrypt.
+
+On successful sync the worker keeps an account-encrypted copy of the last nonempty index in `/library/.people-backup`. A failed read leaves the previous copy intact. Copy it to protected storage independently of the worker volumes, including before upgrading the server. Use a new destination name each time. Run these commands from `infra/immich`.
+
+```sh
+docker compose cp worker:/library/.people-backup ./people-before-upgrade.backup
+```
+
+For a fresh export from Museum while the API is still available, use the signed-in worker. The destination must be a new file. Export and restore require machine learning consent.
+
+```sh
+docker compose exec worker python3 /usr/local/bin/worker.py export /state/people-manual.backup
+docker compose cp worker:/state/people-manual.backup ./people-manual.backup
+```
+
+Restore only when you need to recover the Plus index. Stop the polling worker and avoid editing People on other devices during a restore. The same account must already be signed in. The example uses a backup you previously copied out. Mount the backup read-only from the current directory.
+
+```sh
+docker compose stop worker
+docker compose run --rm -v "$PWD/people-manual.backup:/tmp/people.backup:ro" worker restore /tmp/people.backup
+docker compose --profile worker up -d
+```
+
+Restore appends to an empty Plus index or resumes an exact matching prefix after interruption. It refuses to overwrite a different history. If the server can no longer store `person` records, keep the archive and volumes for migration to a supported format. Do not initialize a new library to replace a lost worker.
+
+### Upgrading from the optional Plus .1 server patch
+
+Skip this section if you have always used stock Museum. If you have published Plus .1 profiles, stop the old polling worker and pause edits while the old patched server is still available. Keep all volumes and your original database password. Load the new worker image and point `WORKER_IMAGE` at `ente-plus/worker:1.3.74-plus.2`. Use the same signed-in worker state and library to export the earlier encrypted stream, then restore it to the new format before starting the new worker.
+
+```sh
+docker compose run --rm worker export /state/people-legacy.backup --legacy-library /library
+docker compose run --rm worker restore /state/people-legacy.backup
+docker compose --profile worker up -d
+docker compose cp worker:/state/people-legacy.backup ./people-legacy.backup
+```
+
+Verify the groups and your corrections in the updated apps. The legacy stream remains intact. Only the explicit legacy export reads it. Switching a server image does not reverse database migrations.

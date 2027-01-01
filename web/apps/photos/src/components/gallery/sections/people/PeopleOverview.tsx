@@ -291,6 +291,12 @@ export const PeopleOverview = ({
                               : t("people_count", {
                                     count: primaryPeople.length,
                                 })}
+                        {corrections && !isFirstLoad && !selectedIDs.size && (
+                            <>
+                                {" · "}
+                                <span>{t("enhanced_face_recognition")}</span>
+                            </>
+                        )}
                     </Typography>
                 </Stack>
                 {!!corrections?.length && !selectedIDs.size && (

@@ -74,6 +74,12 @@ class _Service extends ChangeNotifier implements ImmichPeopleService {
   bool get hasLocalIndex => true;
 
   @override
+  bool get canCheckIndex => true;
+
+  @override
+  void clearSession() {}
+
+  @override
   ImmichDirectory get cached => directory;
 
   @override
@@ -133,6 +139,8 @@ void main() {
         ..invalidateFiles();
       await tester.pumpAndSettle();
       expect(find.text("Pause on-device face recognition"), findsOneWidget);
+      expect(find.textContaining("enhanced face recognition"), findsOneWidget);
+      expect(find.textContaining("Immich"), findsNothing);
       expect(
         find.textContaining("New scene results stay on this device"),
         findsOneWidget,

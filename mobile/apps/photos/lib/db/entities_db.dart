@@ -1,10 +1,7 @@
-import "dart:convert";
-
 import 'package:flutter/foundation.dart';
 import 'package:photos/db/common/conflict_algo.dart';
 import 'package:photos/db/files_db.dart';
 import "package:photos/gateways/entity/models/type.dart";
-import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
 
 extension EntitiesDB on FilesDB {
@@ -82,33 +79,6 @@ extension EntitiesDB on FilesDB {
     return List.generate(maps.length, (i) {
       return LocalEntityData.fromJson(maps[i]);
     });
-  }
-
-  // The background ML worker shouldn't materialize the whole library just
-  // to verify there is a supported worker profile for this account.
-  Future<bool> hasImmichPerson(int ownerID) async {
-    final db = await sqliteAsyncDB;
-    const limit = 4;
-    var after = "";
-    while (true) {
-      final rows = await db.getAll(
-        r'''
-          SELECT id, data FROM entities
-          WHERE type = ? AND ownerID = ? AND id > ?
-            AND CASE WHEN json_valid(data)
-                     THEN json_extract(data, '$.kind') = 'person' END
-          ORDER BY id LIMIT ?
-        ''',
-        [EntityType.immich.name, ownerID, after, limit],
-      );
-      for (final row in rows) {
-        if (ImmichPeople.isWorkerProfile(jsonDecode(row["data"] as String))) {
-          return true;
-        }
-      }
-      if (rows.length < limit) return false;
-      after = rows.last["id"] as String;
-    }
   }
 
   Future<LocalEntityData?> getEntity(EntityType type, String id) async {

@@ -1,23 +1,27 @@
-import { ensureMasterKeyFromSession } from "ente-new/photos/services/account-keys";
 import { PromiseQueue } from "ente-utils/promise";
 import type { PeopleState } from "../ml/people";
-import { addUserEntity, pullUserEntities } from "../user-entity";
-import { savedEntities, savedLatestUpdatedAt } from "../user-entity/db";
 import {
-    ImmichEditRecord,
     projectImmichPeople,
     readImmichIndex,
     type ImmichEdit,
     type ImmichIndex,
     type ImmichLibrary,
 } from "./people";
+import {
+    isSelfHosted,
+    peopleKey,
+    postPeopleEdit,
+    pullPeople,
+    savedCursor,
+    savedPeople,
+} from "./transport";
 
 export class ImmichPeople {
     private readonly queue = new PromiseQueue<void>();
     private readonly controller = new AbortController();
     private library?: ImmichLibrary;
     private index?: ImmichIndex;
-    private cursor?: number;
+    private cursor?: string;
     snapshot?: PeopleState;
 
     constructor(private readonly onChange: () => void) {}
@@ -35,60 +39,68 @@ export class ImmichPeople {
     }
 
     loadSaved() {
-        return this.queue.add(() => this.readCache());
+        return this.queue.add(async () => {
+            if (await isSelfHosted())
+                await this.readCache({ cursor: await savedCursor() });
+        });
     }
 
     pull() {
-        return this.queue.add(async () =>
-            this.sync(await ensureMasterKeyFromSession()),
-        );
+        return this.queue.add(async () => {
+            if (!(await isSelfHosted())) return;
+            const key = await peopleKey(this.controller.signal);
+            if (key) await this.sync(key);
+        });
     }
 
     edit(...changes: ImmichEdit[]) {
         return this.queue.add(async () => {
-            const masterKey = await ensureMasterKeyFromSession();
-            const records = changes.map((change) =>
-                ImmichEditRecord.parse({ ...change, v: 1, kind: "edit" }),
-            );
+            const signal = this.controller.signal;
+            signal.throwIfAborted();
+            if (
+                !(await isSelfHosted()) ||
+                changes.some(
+                    (change) => !this.index?.people.has(change.sourceId),
+                )
+            )
+                throw new Error("Enhanced profile is unavailable");
+            const key = await peopleKey(signal);
+            if (!key) throw new Error("Missing user entity key");
             try {
-                for (const record of records) {
-                    this.controller.signal.throwIfAborted();
-                    await addUserEntity("immich", record, masterKey);
-                }
+                for (const change of changes)
+                    await postPeopleEdit(change, key, signal);
             } finally {
                 // A partially successful bulk edit can still be recovered.
-                await this.sync(masterKey);
+                await this.sync(key);
             }
         });
     }
 
-    private async sync(masterKey: string) {
+    private async sync(key: string) {
         this.controller.signal.throwIfAborted();
-        const entities = await pullUserEntities(
-            "immich",
-            masterKey,
-            this.controller.signal,
-        );
-        await this.readCache(entities);
+        await this.readCache(await pullPeople(key, this.controller.signal));
     }
 
-    private async readCache(
-        changes?: Awaited<ReturnType<typeof savedEntities>>,
-    ) {
-        // Other tabs can advance the shared cursor. A zero-length diff alone
-        // does not imply the in-memory projection is up to date.
-        const cursor = await savedLatestUpdatedAt("immich");
-        if (!cursor || (!changes && this.cursor === cursor)) return;
-        const entities = changes ?? (await savedEntities("immich"));
+    private async readCache({
+        cursor,
+        entities,
+    }: Awaited<ReturnType<typeof pullPeople>>) {
+        // Other tabs may have advanced the shared cursor, even when no new
+        // rows were fetched here. The boundary also captures timestamp ties.
+        if (!cursor || this.cursor === JSON.stringify(cursor)) return;
+        const rows = entities ?? (await savedPeople());
         this.controller.signal.throwIfAborted();
-        this.index = readImmichIndex(entities);
-        this.cursor = cursor;
+        const index = readImmichIndex(rows);
+        this.index = index.people.size ? index : undefined;
+        this.cursor = JSON.stringify(cursor);
         this.refresh();
     }
 
     private refresh() {
-        if (!this.index || !this.library) return;
-        this.snapshot = projectImmichPeople(this.index, this.library);
+        if (!this.library || (!this.index && !this.snapshot)) return;
+        this.snapshot = this.index
+            ? projectImmichPeople(this.index, this.library)
+            : undefined;
         this.onChange();
     }
 }

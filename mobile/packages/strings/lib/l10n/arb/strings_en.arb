@@ -3217,7 +3217,7 @@
   "immichUnmergeDescription": "These photos will appear under a separate person again.",
   "immichOriginalPeople": "On-device people",
   "immichPauseNativeFaces": "Pause on-device face recognition",
-  "immichPauseNativeFacesDescription": "Use Immich for people. Existing Ente profiles are kept and stop updating on this device. Scene search still works. New scene results stay on this device until another device indexes those photos with face recognition enabled.",
+  "immichPauseNativeFacesDescription": "Use enhanced face recognition for People. This device keeps your existing Ente profiles and pauses adding new matches to them. Scene search still works. New scene results stay on this device until another device indexes those photos with face recognition enabled.",
   "immichRefreshPeople": "Refresh people",
   "immichClearName": "Clear name",
   "immichNoPeople": "No people to show",

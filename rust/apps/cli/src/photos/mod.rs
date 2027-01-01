@@ -47,8 +47,11 @@ pub async fn run(command: PhotosCommand, selected: Option<&str>, options: &Optio
         PhotosCommand::Export(args) => return export::run(args, selected, options).await,
         PhotosCommand::Usage => return usage::photos(selected, options).await,
         #[cfg(feature = "immich")]
-        PhotosCommand::Immich(_) => {
-            ensure!(!options.offline, "Immich sync requires network access")
+        PhotosCommand::Immich(_) | PhotosCommand::EnhancedPeople { .. } => {
+            ensure!(
+                !options.offline,
+                "Enhanced People sync requires network access"
+            )
         }
         PhotosCommand::Duplicates { ref command } => duplicates::validate(command, options)?,
         PhotosCommand::Album {
@@ -79,7 +82,18 @@ pub async fn run(command: PhotosCommand, selected: Option<&str>, options: &Optio
         "original files are not stored locally; download requires network access"
     );
     let (account, home) = home::open_account(selected, !options.offline)?;
+    #[cfg(feature = "immich")]
+    if matches!(
+        command,
+        PhotosCommand::Immich(_) | PhotosCommand::EnhancedPeople { .. }
+    ) {
+        immich::require_self_hosted(&account.origin)?;
+    }
     let session = api::session(&account, App::Photos, !options.offline).await?;
+    #[cfg(feature = "immich")]
+    if let PhotosCommand::EnhancedPeople { command } = command {
+        return immich::transfer(command, &account.origin, &session, options).await;
+    }
     let ml_optional = matches!(
         command,
         PhotosCommand::Rewind(_) | PhotosCommand::Memories { .. }
@@ -152,6 +166,8 @@ pub async fn run(command: PhotosCommand, selected: Option<&str>, options: &Optio
     }
     match command {
         PhotosCommand::Api(_) | PhotosCommand::Export(_) | PhotosCommand::Usage => unreachable!(),
+        #[cfg(feature = "immich")]
+        PhotosCommand::EnhancedPeople { .. } => unreachable!(),
         #[cfg(feature = "immich")]
         PhotosCommand::Immich(args) => {
             immich::run(args, &account.origin, &session, &mut replica, options).await

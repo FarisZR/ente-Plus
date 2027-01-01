@@ -1,6 +1,8 @@
 # People in Ente Plus Photos
 
-The browser and desktop apps use the same People view. Sign in to your Ente Plus account as usual. After your trusted worker publishes its first profiles, **People** appears in the browser's navigation and the desktop app switches to the same groups. You can leave desktop ML off. If you already use it for scene search, you can leave it on.
+Sign in to your existing self-hosted Ente server from Ente Plus Photos. The browser and desktop apps connect only to Ente for People. Use the [trusted worker](README.md) to process photos and publish profiles. It needs outbound access to Ente. You don't need to expose a worker port, set a second URL in Photos, or patch the Ente server.
+
+After the first profiles sync, open **People** and look for **Enhanced face recognition** under the heading. The browser and desktop apps show the same groups. Desktop machine learning can stay off, or you can leave it on for scene search. Without a valid enhanced profile, desktop keeps its standard People experience and the browser hides the People entry. Accounts on Ente's hosted service skip enhanced sync.
 
 ## Finding and correcting people
 
@@ -19,7 +21,9 @@ Photos leaves named or ignored profiles in place. It also keeps a profile in pla
 
 ## Sync and local storage
 
-The app reads the encrypted `immich` user entities from your configured Ente endpoint. The app never connects directly to Immich or needs the worker's credentials. Only the worker creates the entity key. An account with no worker results keeps the standard People experience and existing face data.
+Ente Plus uses Ente's existing encrypted `person` records. The payload is UTF-8 JSON with `namespace` set to `ente-plus.people`, version `v` set to `1`, and `kind` set to `person` or `edit`. Only the worker initializes a missing key. Photos appends encrypted edits and leaves historical person records and Ente's native face groups untouched.
+
+If you're upgrading from the earlier Plus server fork, run the worker migration before relying on your previous corrections. The new client keeps the old `immich` cache separate. It does not import it, delete it during the upgrade, or request the old entity type from your server.
 
 The gallery checks for changes when it opens and about every five minutes while open. The desktop app also checks when its main window regains focus. An existing session can use the local index offline. Edits need a connection and take effect after the app retrieves the server's updates. The worker owns each profile. The app saves edits in separate encrypted records keyed by the worker's person ID, so a refresh of the same profile preserves your changes. Rebuilding the worker's library with new IDs can break those associations.
 

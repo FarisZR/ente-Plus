@@ -6,9 +6,9 @@ An independent fork of [Ente Photos](https://github.com/ente/ente) for self-host
 
 | Platform | Install | Updates |
 | --- | --- | --- |
-| Android 8+ on ARM or x86-64 | [Download the APK](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.1.apk) | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.ente.photos.plus%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FFarisZR%2Fente-Plus%22%2C%22author%22%3A%22FarisZR%22%2C%22name%22%3A%22Ente%20Plus%22%7D) or paste `https://github.com/FarisZR/ente-Plus` into Add app |
+| Android 8+ on ARM or x86-64 | [Download the APK](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.2.apk) | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.ente.photos.plus%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FFarisZR%2Fente-Plus%22%2C%22author%22%3A%22FarisZR%22%2C%22name%22%3A%22Ente%20Plus%22%7D) or paste `https://github.com/FarisZR/ente-Plus` into Add app |
 | Linux x86-64 | [Install the signed Flatpak remote and app](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus.flatpakref) | Use your software center or `flatpak update io.github.FarisZR.EntePlus` |
-| Browser | [Download self-hosting images](https://github.com/FarisZR/ente-Plus/releases/latest) | Update the web image on your own host |
+| Browser | [Download the web image](https://github.com/FarisZR/ente-Plus/releases/latest) | Update the web image on your own host |
 
 On Android and Linux, choose **Server endpoint** before signing in. Enter your Museum API URL. The packages use separate app IDs and can coexist with upstream Ente. Choose one app for automatic backup to avoid running two uploaders. Ente Plus Android uses the independent distribution path without Google push notifications. The signing key and the [release checksums](https://github.com/FarisZR/ente-Plus/releases/latest/download/SHA256SUMS) are independent of upstream Ente.
 
@@ -27,11 +27,13 @@ flatpak run io.github.FarisZR.EntePlus
 - Android now prioritizes visible thumbnails, limits concurrent work and drops obsolete loads during fast scrolls. See [scroll measurements and how to repeat them](infra/plus/GALLERY.md).
 - **People** on [Android](infra/immich/ANDROID.md), [desktop and web](infra/immich/WEB.md) can show the same unnamed and named profiles, combine likely duplicates and sync your corrections. Undo a merge to keep two people separate. Native Ente face data remains available and scene search is unchanged.
 
-## Before enabling People
+## Enhanced People on stock Ente
 
-The Android gallery and backup settings work on a standard self-hosted Ente server. The new People index requires the Plus Museum change, the trusted worker and a Plus client. Original Ente clients ignore the separate index. Download the [small setup bundle](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.1-setup.tar.gz) and see the [private worker guide](infra/immich/README.md) for setup, trust boundaries, resource use and recovery.
+Keep your existing self-hosted Ente server. For enhanced recognition, run the [private worker](infra/immich/README.md) on a machine you trust, enable machine learning for your Ente account, then pair the worker once. Download the [setup bundle](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.2-setup.tar.gz). The worker makes outbound connections. Your phone, desktop and browser only need access to Ente.
 
-**Installing a client does not upgrade the server or sign in a worker.** The worker is an additional authorized Ente client. Anyone with control over that machine or its backups can access private data. Keep it separate from an untrusted storage server. Test a server upgrade on an isolated copy and back up your database before changing an existing deployment.
+**The worker can read your photos.** Anyone with control over this machine or its backups can access private data. Keep it separate from an untrusted storage server. Installing a client leaves the server and worker unchanged.
+
+Ente Plus shows the new groups after the first sync. Regular Ente clients keep their existing photo and People views. Names and corrections in the two indexes are separate. Plus stores encrypted records in an existing, deprecated Ente record type. Keep [recovery copies](infra/immich/README.md#backup-and-recovery) with your worker backups before upgrading Ente.
 
 [Build and release guide](infra/plus/README.md) · [License](LICENSE) · [Upstream project](https://github.com/ente/ente)
 

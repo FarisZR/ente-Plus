@@ -1,8 +1,5 @@
-use std::io::Read;
-
 use ente_core::crypto::Nonce;
 use ente_image::image_compression::{EncodedImageFormat, encode_rgb};
-use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use reqwest::Method;
 
 use super::{
@@ -136,7 +133,17 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         let second = home.json(&args);
         assert_eq!(second["added"], 0);
         assert_eq!(second["changes"]["created"], 1);
-        let wrapped: Value = api(Method::GET, &origin, &owner, "/user-entity/key?type=immich")
+        let recovery = root.join(".people-backup");
+        let auto_restore = [
+            "photos",
+            "enhanced-people",
+            "restore",
+            recovery.to_str().unwrap(),
+        ];
+        let first_copy = fs::read(&recovery)?;
+        assert!(!String::from_utf8_lossy(&first_copy).contains("Private name"));
+        assert_eq!(home.json(&auto_restore)["added"], 0);
+        let wrapped: Value = api(Method::GET, &origin, &owner, "/user-entity/key?type=person")
             .send()
             .await?
             .error_for_status()?
@@ -152,7 +159,7 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
                 Method::GET,
                 &origin,
                 &owner,
-                "/user-entity/entity/diff?type=immich&sinceTime=0&limit=100",
+                "/user-entity/entity/diff?type=person&sinceTime=0&limit=100",
             )
             .send()
             .await
@@ -166,30 +173,27 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         let response = diff().await;
         assert!(!response.to_string().contains("Private name"));
         let row = &response["diff"][0];
-        let compressed = blob::decrypt(
+        let data = blob::decrypt(
             &b64::decode(row["encryptedData"].as_str().unwrap())?,
             &Header::try_from_slice(&b64::decode(row["header"].as_str().unwrap())?)?,
             &people_key,
         )?;
-        let mut data = String::new();
-        GzDecoder::new(&compressed[..]).read_to_string(&mut data)?;
-        let record: Value = serde_json::from_str(&data)?;
+        let record: Value = serde_json::from_slice(&data)?;
+        assert_eq!(record["namespace"], "ente-plus.people");
+        assert_eq!(record["libraryId"], namespace);
         assert_eq!(record["sourceId"], source.to_string());
         assert_eq!(record["kind"], "person");
         assert_eq!(record["name"], "Private name");
         assert_eq!(record["fileIDs"], json!([photo]));
         assert_eq!(record["avatarFileID"], photo);
         assert!(b64::decode(record["avatar"].as_str().unwrap())?.starts_with(b"\xff\xd8"));
-        let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-        encoder.write_all(
-            json!({"v":1,"kind":"edit","sourceId":source,"name":"Edited"})
-                .to_string()
-                .as_bytes(),
+        let edited = blob::encrypt_json(
+            &json!({"namespace":"ente-plus.people","v":1,"kind":"edit","sourceId":source,"name":"Edited"}),
+            &people_key,
         )?;
-        let edited = blob::encrypt(&encoder.finish()?, &people_key)?;
         let edit: Value = api(Method::POST, &origin, &owner, "/user-entity/entity")
             .json(
-                &json!({"type":"immich","encryptedData":b64::encode(&edited.encrypted_data),
+                &json!({"type":"person","encryptedData":b64::encode(&edited.encrypted_data),
                 "header":b64::encode(edited.decryption_header.as_bytes())}),
             )
             .send()
@@ -197,10 +201,56 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
             .error_for_status()?
             .json()
             .await?;
+        // A genuine old Ente person record can share the same encryption key
+        // and even the same source ID. It must not be claimed by the worker.
+        let foreign =
+            blob::encrypt_json(&json!({"name":"Original","sourceId":source}), &people_key)?;
+        let old: Value = api(Method::POST, &origin, &owner, "/user-entity/entity")
+            .json(
+                &json!({"type":"person","encryptedData":b64::encode(&foreign.encrypted_data),
+                "header":b64::encode(foreign.decryption_header.as_bytes())}),
+            )
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        let native_key = people::create_people_key(&origin, &owner).await;
+        let native_id = people::save_person(
+            &origin,
+            &owner,
+            &native_key,
+            None,
+            &json!({"name":"Native profile","isHidden":false}),
+        )
+        .await;
+        let backup = directory.path().join("people.backup");
+        let backup_path = backup.to_str().unwrap();
+        let export = ["photos", "enhanced-people", "export", backup_path];
+        let restore = ["photos", "enhanced-people", "restore", backup_path];
+        assert_eq!(home.json(&export), json!({"profiles":1,"edits":1}));
+        assert!(failure(&home.run(&export)).contains("new file"));
+        let saved = fs::read(&backup)?;
+        assert!(!String::from_utf8_lossy(&saved).contains("Edited"));
+        assert_eq!(home.json(&restore)["added"], 0);
+        fs::write(&backup, &saved[1..])?;
+        assert!(!home.run(&restore).status.success());
+        fs::write(&backup, &saved)?;
+        let mut different_worker = args;
+        let other = directory.path().join("elsewhere");
+        different_worker[3] = other.to_str().unwrap();
+        assert!(failure(&home.run(&different_worker)).contains("another worker owns this index"));
         assert_eq!(
             home.json(&args)["changes"],
             json!({"created":0,"updated":0,"removed":0})
         );
+        let second_copy = fs::read(&recovery)?;
+        assert_ne!(first_copy, second_copy);
+        assert!(!String::from_utf8_lossy(&second_copy).contains("Edited"));
+        assert_eq!(home.json(&auto_restore)["added"], 0);
+        // A replay of the latest timestamp must leave an unchanged backup alone.
+        assert_eq!(home.json(&args)["changes"]["created"], 0);
+        assert_eq!(fs::read(&recovery)?, second_copy);
         let checkpoint = root.join(".people-cache");
         let bytes = fs::read(&checkpoint)?;
         assert!(!String::from_utf8_lossy(&bytes).contains("Private name"));
@@ -237,9 +287,36 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
             .iter()
             .filter(|row| row["isDeleted"] == false)
             .collect();
-        assert_eq!(live.len(), 1);
+        assert_eq!(live.len(), 2);
         assert_eq!(live[0]["id"], edit["id"]);
         assert_eq!(live[0]["encryptedData"], edit["encryptedData"]);
+        assert_eq!(live[1]["id"], old["id"]);
+        assert_eq!(live[1]["encryptedData"], old["encryptedData"]);
+        assert!(failure(&home.run(&restore)).contains("refusing to overwrite"));
+        // Simulate recovery after losing only Plus data on this disposable account.
+        api(Method::DELETE, &origin, &owner, "/user-entity/entity")
+            .query(&[("id", edit["id"].as_str().unwrap())])
+            .send()
+            .await?
+            .error_for_status()?;
+        fs::write(&backup, second_copy)?;
+        assert_eq!(home.json(&restore)["added"], 2);
+        fs::write(&backup, saved)?;
+        assert_eq!(home.json(&restore)["added"], 0);
+        let native: Value = api(
+            Method::GET,
+            &origin,
+            &owner,
+            "/user-entity/entity/diff?type=cgroup&sinceTime=0&limit=100",
+        )
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+        assert_eq!(native["diff"].as_array().unwrap().len(), 1);
+        assert_eq!(native["diff"][0]["id"], native_id);
+        assert_eq!(native["diff"][0]["isDeleted"], false);
         Ok(())
     })
 }

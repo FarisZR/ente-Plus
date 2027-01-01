@@ -13,8 +13,8 @@ import "package:photos/models/file/file.dart";
 import "package:photos/models/local_entity_data.dart";
 import "package:photos/models/ml/indexing_coverage.dart";
 import "package:photos/models/ml/ml_versions.dart";
-import "package:photos/services/entity_service.dart";
 import "package:photos/services/immich_people_service.dart";
+import "package:photos/services/people_entity_store.dart";
 import "package:photos/settings/local_settings.dart";
 import "package:photos/src/rust/api/ml_db_api.dart" as rust;
 import "package:photos/utils/ml_util.dart";
@@ -76,7 +76,11 @@ void main() {
       SharedPreferences.setMockInitialValues({cursor: 1});
       final prefs = await SharedPreferences.getInstance();
       final settings = LocalSettings(prefs);
-      final entities = EntityService(prefs, _Gateway());
+      final entities = PeopleEntityStore(
+        gateway: _Gateway(),
+        database: files,
+        masterKey: () => fail("background check should not request keys"),
+      );
       int? owner = 42;
       final people = ImmichPeopleService(
         entities: () => entities,
@@ -94,7 +98,7 @@ void main() {
       LocalEntityData row(String id, String json, {int owner = 42}) =>
           LocalEntityData(
             id: id,
-            type: EntityType.immich,
+            type: EntityType.person,
             data: json,
             updatedAt: 1,
             ownerID: owner,
@@ -102,6 +106,7 @@ void main() {
       final data = jsonEncode({
         "v": 1,
         "kind": "person",
+        "namespace": "ente-plus.people",
         "sourceId": "00000000-0000-4000-8000-000000000001",
         "name": "",
         "fileIDs": [1],
@@ -110,6 +115,11 @@ void main() {
       });
       await files.upsertEntities([
         row("other", data, owner: 7),
+        row("legacy", data.replaceFirst('"namespace":"ente-plus.people",', '')),
+        row(
+          "near",
+          data.replaceFirst("ente-plus.people", "ente-plus.people-v2"),
+        ),
         row("broken", "not JSON"),
         row("edit", '{"kind":"edit","v":1}'),
         for (var i = 0; i < 5; i++)
@@ -119,7 +129,7 @@ void main() {
       await settings.setPauseNativeFaces(true);
       expect(await active(), isFalse);
       await files.upsertEntities([row("worker", data)]);
-      await prefs.setInt(cursor, 2);
+      expect(prefs.getInt(cursor), 1);
       expect(await active(), isTrue);
       expect(await active(MLMode.localGallery), isFalse);
       expect(
@@ -136,7 +146,7 @@ void main() {
       expect(await active(), isFalse);
       await settings.setPauseNativeFaces(true);
       await files.deleteEntities(["worker"]);
-      await prefs.setInt(cursor, 3);
+      expect(prefs.getInt(cursor), 1);
       expect(await active(), isFalse);
     },
   );

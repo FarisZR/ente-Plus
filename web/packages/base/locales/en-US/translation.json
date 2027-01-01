@@ -622,6 +622,7 @@
     "photos_count": "{{count, number}} memories",
     "terms_and_conditions": "I agree to the <a>terms</a> and <b>privacy policy</b>",
     "people": "People",
+    "enhanced_face_recognition": "Enhanced face recognition",
     "add_more_people": "Add more people",
     "only_them": "Only them",
     "people_count_one": "1 person",

@@ -3,12 +3,13 @@ import "dart:async";
 import "package:flutter/foundation.dart";
 import "package:logging/logging.dart";
 import "package:photos/core/configuration.dart";
-import "package:photos/gateways/entity/models/type.dart";
+import "package:photos/db/files_db.dart";
+import "package:photos/gateways/entity/entity_gateway.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
 import "package:photos/service_locator.dart";
-import "package:photos/services/entity_service.dart";
+import "package:photos/services/people_entity_store.dart";
 import "package:photos/services/search_service.dart";
 import "package:photos/utils/file_sort_util.dart";
 
@@ -36,10 +37,10 @@ ImmichPeople? _project(_Projection input) =>
     ImmichPeople.resolve(input.rows, input.owner, input.visibleIDs.toSet());
 
 /// The encrypted entity diff is the only network dependency. Browsing and
-/// typing in Search never wait for a request or connect to Immich directly.
+/// typing in Search never wait for a request or connect to the worker.
 class ImmichPeopleService extends ChangeNotifier {
   ImmichPeopleService({
-    required EntityService Function() entities,
+    required PeopleEntityStore Function() entities,
     required int? Function() owner,
     required Future<Map<int, EnteFile>> Function() visibleFiles,
   }) : _entities = entities,
@@ -47,25 +48,29 @@ class ImmichPeopleService extends ChangeNotifier {
        _visibleFiles = visibleFiles;
 
   static final instance = ImmichPeopleService(
-    entities: () => entityService,
+    entities: () => PeopleEntityStore(
+      gateway: EntityGateway(ServiceLocator.instance.enteDio),
+      database: FilesDB.instance,
+      masterKey: Configuration.instance.getKey,
+    ),
     owner: () =>
         isLocalGalleryMode ||
-            endpointConfig.isProduction ||
-            !Configuration.instance.hasConfiguredAccount()
+            !Configuration.instance.hasConfiguredAccount() ||
+            !PeopleEntityStore.isSelfHosted(endpointConfig.endpoint)
         ? null
         : Configuration.instance.getUserID(),
     visibleFiles: () => SearchService.instance.getFilesByUploadedID(),
   );
 
-  static const _type = EntityType.immich;
   final _logger = Logger("ImmichPeople");
-  final EntityService Function() _entities;
+  final PeopleEntityStore Function() _entities;
   final int? Function() _owner;
   final Future<Map<int, EnteFile>> Function() _visibleFiles;
   Future<ImmichDirectory?>? _cached;
   ImmichDirectory? _ready;
   int? _cachedOwner;
-  ({int cursor, bool found})? _workerPresence;
+  bool? _workerPresence;
+  int _session = 0;
   int _revision = 0;
   Future<bool>? _syncing;
   DateTime? _lastSync;
@@ -73,20 +78,41 @@ class ImmichPeopleService extends ChangeNotifier {
   int? _currentOwner() {
     final id = _owner();
     if (_cachedOwner != id) {
-      _cachedOwner = id;
-      _workerPresence = null;
-      _revision++;
-      _clearCache();
-      _lastSync = null;
-      _syncing = null;
+      _reset(id);
     }
     return id;
+  }
+
+  void _reset(int? owner) {
+    _cachedOwner = owner;
+    _workerPresence = null;
+    _session++;
+    _revision++;
+    _clearCache();
+    _lastSync = null;
+    _syncing = null;
+  }
+
+  /// Invalidate in-flight pages and edits even on a quick logout and
+  /// re-login to another server that happens to assign the same user ID.
+  void clearSession() {
+    final active = _cachedOwner != null;
+    _reset(null);
+    if (active) notifyListeners();
+  }
+
+  void _checkSession(int owner, int session) {
+    if (_currentOwner() != owner || session != _session) {
+      throw StateError("Account changed during People sync");
+    }
   }
 
   /// Invalidate with the native Search file cache, including on logout.
   void invalidateFiles({bool refreshViews = true}) {
     if (_cachedOwner == null) return;
-    if (refreshViews && (_cached != null || hasLocalIndex)) {
+    // An upload can clear the cached future while an existing view still
+    // awaits it. Any subsequent hide must invalidate that view as well.
+    if (refreshViews && _workerPresence != false) {
       _changed();
     } else {
       _clearCache();
@@ -96,42 +122,43 @@ class ImmichPeopleService extends ChangeNotifier {
   /// A warm gallery can render its first frame without a loading screen.
   ImmichDirectory? get cached => _currentOwner() == null ? null : _ready;
 
-  bool get hasLocalIndex =>
-      _currentOwner() != null && _entities().lastSyncTime(_type) > 0;
+  bool get hasLocalIndex => _currentOwner() != null && _workerPresence == true;
+  bool get canCheckIndex => _currentOwner() != null && _workerPresence != false;
 
   Future<bool> hasWorkerIndex() async {
     final owner = _currentOwner();
     if (owner == null) return false;
-    final cursor = _entities().lastSyncTime(_type);
-    if (cursor == 0) return false;
-    final presence = _workerPresence;
-    if (presence != null && presence.cursor == cursor) return presence.found;
+    final session = _session;
+    final revision = _revision;
     try {
-      final found = await _entities().hasImmichPerson(owner);
-      if (_currentOwner() != owner) return false;
-      if (_entities().lastSyncTime(_type) != cursor) {
-        return await hasWorkerIndex();
-      }
-      _workerPresence = (cursor: cursor, found: found);
+      final found = await _entities().hasProfile(owner);
+      if (_currentOwner() != owner || _session != session) return false;
+      if (_revision != revision) return await hasWorkerIndex();
+      if (_workerPresence != null && _workerPresence != found) _clearCache();
+      _workerPresence = found;
       return found;
     } catch (error, stack) {
-      _logger.warning("Could not verify the Immich index", error, stack);
+      _logger.warning("Could not verify the People index", error, stack);
       return false;
     }
   }
 
   Future<ImmichDirectory?> read() async {
     final owner = _currentOwner();
-    if (owner == null || _entities().lastSyncTime(_type) == 0) return null;
+    if (owner == null || _workerPresence == false) return null;
+    final session = _session;
     final revision = _revision;
     final future = _cached ??= _read(owner);
     try {
       final result = await future;
-      if (_currentOwner() != owner) return null;
+      if (_currentOwner() != owner || _session != session) return null;
       // Re-read after hides or corrections while projecting. An unrelated
       // upload can wait for the next read, even during a continuous backup.
       if (revision != _revision) return await read();
-      if (_cached == future) _ready = result;
+      if (_cached == future) {
+        _ready = result;
+        _workerPresence = result != null;
+      }
       return result;
     } catch (error, stack) {
       if (_cached == future) _clearCache();
@@ -141,14 +168,14 @@ class ImmichPeopleService extends ChangeNotifier {
   }
 
   Future<ImmichDirectory?> _read(int owner) async {
-    final rows = await _entities().getEntities(_type);
+    final rows = await _entities().read(owner);
     if (rows.isEmpty) return null;
     final files = await _visibleFiles();
     final index = await compute(_project, (
       rows: rows,
       owner: owner,
       visibleIDs: files.keys.toList(growable: false),
-    ), debugLabel: "Immich People");
+    ), debugLabel: "People");
     return index == null ? null : ImmichDirectory(owner, index, files);
   }
 
@@ -161,28 +188,36 @@ class ImmichPeopleService extends ChangeNotifier {
         DateTime.now().difference(_lastSync!) < const Duration(seconds: 30)) {
       return true;
     }
+    final operation = _pull(owner, _session);
+    _syncing = operation;
     try {
-      return await (_syncing = _pull(owner));
+      return await operation;
     } finally {
-      if (_cachedOwner == owner) _syncing = null;
+      if (_syncing == operation) _syncing = null;
     }
   }
 
-  Future<bool> _pull(int owner) async {
-    final entities = _entities();
-    final before = entities.lastSyncTime(_type);
+  Future<bool> _pull(int owner, int session) async {
+    var changed = false;
     try {
-      await entities.syncEntity(_type);
-      if (_currentOwner() != owner) return false;
+      await _entities().sync(
+        owner,
+        checkSession: () => _checkSession(owner, session),
+        onChange: () => changed = true,
+      );
+      _checkSession(owner, session);
       _lastSync = DateTime.now();
       return true;
+    } on EntityKeyNotFound {
+      // Only the trusted worker can initialize the shared key.
+      return false;
     } catch (error) {
-      // Offline or an older Museum without this optional entity type.
-      _logger.fine("Immich diff unavailable", error);
+      _logger.fine("People diff unavailable", error);
       return false;
     } finally {
-      // A diff of only tombstones advances the cursor but returns zero rows.
-      if (_currentOwner() == owner && before != entities.lastSyncTime(_type)) {
+      // Include committed pages when a later page failed and count deletes.
+      if (changed && _currentOwner() == owner && _session == session) {
+        _workerPresence = null;
         _changed();
       }
     }
@@ -190,22 +225,40 @@ class ImmichPeopleService extends ChangeNotifier {
 
   Future<void> save(int owner, Iterable<ImmichEdit> edits) async {
     var changed = false;
+    if (_currentOwner() != owner) {
+      throw StateError("Account changed during People edit");
+    }
+    final session = _session;
+    final directory = await read();
+    _checkSession(owner, session);
+    final changes = edits.toList(growable: false);
+    if (directory == null) throw StateError("People index unavailable");
+    final people = directory.people;
+    final sources = <String>{
+      for (final group in [
+        ...people.visible,
+        ...people.hidden,
+        ...people.removed,
+      ]) ...[group.sourceId, ...group.merged.map((child) => child.sourceId)],
+    };
+    if (changes.any((edit) => !sources.contains(edit.sourceId))) {
+      throw StateError("The selected profile is no longer available");
+    }
     try {
-      for (final edit in edits) {
-        if (_currentOwner() != owner) {
-          throw StateError("Account changed during people edit");
-        }
-        await _entities().addOrUpdate(_type, edit.toJson());
-        changed = true;
-      }
+      await _entities().append(
+        owner,
+        changes,
+        checkSession: () => _checkSession(owner, session),
+        onChange: () => changed = true,
+      );
     } finally {
-      if (changed && _currentOwner() == owner) {
+      if (changed && _currentOwner() == owner && _session == session) {
         // Finish projecting the correction while the confirmation sheet is
         // open, so the grid need not flash a spinner after every correction.
         _revision++;
         _clearCache();
         await read();
-        if (_currentOwner() == owner) notifyListeners();
+        if (_currentOwner() == owner && _session == session) notifyListeners();
       }
     }
   }

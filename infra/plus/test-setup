@@ -11,7 +11,7 @@ while IFS= read -r -d '' path; do
     cmp "$path" "${path#"$work/ente-plus-$PLUS_VERSION/"}"
 done < <(find "$work/ente-plus-$PLUS_VERSION" -type f -print0)
 cd "$work/ente-plus-$PLUS_VERSION/infra/immich"
-for invalid in 'http://example.org' 'https://login@example.org' 'https://example.org?q' \
+for invalid in 'https://api.ente.io' 'https://API.Ente.com.:443/' 'http://example.org' 'https://login@example.org' 'https://example.org?q' \
         'https://example.org/other' 'https://example.org:90000' 'https://example.org${DB_PASSWORD}' \
         $'https://example.org\nOTHER=1'; do
     if ./configure "$invalid" 2>/dev/null; then exit 1; fi

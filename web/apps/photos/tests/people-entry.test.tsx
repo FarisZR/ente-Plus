@@ -4,6 +4,7 @@ import { usePeopleEntry } from "../src/components/gallery/sections/people/use-pe
 
 const consent = vi.hoisted(() => ({
     enabled: false,
+    supported: true,
     show: vi.fn(),
     close: vi.fn(),
 }));
@@ -17,11 +18,15 @@ vi.mock("ente-new/photos/components/utils/use-snapshot", () => ({
     useMLStatusSnapshot: () => undefined,
 }));
 vi.mock("ente-new/photos/services/ml", () => ({
+    get isMLSupported() {
+        return consent.supported;
+    },
     isMLEnabled: () => consent.enabled,
 }));
 
 beforeEach(() => {
     consent.enabled = false;
+    consent.supported = true;
     vi.clearAllMocks();
 });
 
@@ -40,6 +45,17 @@ const entry = (isSynced = false) => {
     renderToStaticMarkup(<Harness />);
     return { ...result!, navigate };
 };
+
+test("the browser only opens People with enhanced profiles and never asks for desktop ML consent", () => {
+    consent.supported = false;
+    const native = entry();
+    expect(native.showPeople()).toBe(false);
+    expect(native.navigate).not.toHaveBeenCalled();
+    const enhanced = entry(true);
+    expect(enhanced.showPeople()).toBe(true);
+    expect(enhanced.navigate).toHaveBeenCalledOnce();
+    expect(consent.show).not.toHaveBeenCalled();
+});
 
 test("synced People work with desktop ML disabled", () => {
     const controller = entry(true);

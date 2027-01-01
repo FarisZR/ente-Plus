@@ -448,11 +448,37 @@ pub struct ImmichArgs {
     pub face_reader: bool,
 }
 
+#[cfg(feature = "immich")]
+#[derive(Subcommand)]
+pub enum EnhancedPeopleCommand {
+    #[command(about = "Save account-encrypted profiles, portraits and ordered corrections")]
+    Export {
+        #[arg(help = "New backup file")]
+        file: PathBuf,
+        #[arg(
+            long,
+            help = "Read the original Plus .1 stream using this worker library's binding"
+        )]
+        legacy_library: Option<PathBuf>,
+    },
+    #[command(about = "Restore into an empty Enhanced People index or resume a matching restore")]
+    Restore {
+        #[arg(help = "Backup from this same account")]
+        file: PathBuf,
+    },
+}
+
 #[derive(Subcommand)]
 pub enum PhotosCommand {
     #[cfg(feature = "immich")]
+    #[command(about = "Move the encrypted Enhanced People index without changing native profiles")]
+    EnhancedPeople {
+        #[command(subcommand)]
+        command: EnhancedPeopleCommand,
+    },
+    #[cfg(feature = "immich")]
     #[command(
-        about = "Sync private photo previews and encrypted Immich People records",
+        about = "Sync private previews and encrypted Enhanced People records with self-hosted Ente",
         after_long_help = "Use only on a trusted host with a dedicated Immich external library mounted at /library. Requires a Photos login and ML consent. Reads originals into memory. The directory, Immich thumbnails and face database contain private data. Re-run after background recognition to import results."
     )]
     Immich(ImmichArgs),

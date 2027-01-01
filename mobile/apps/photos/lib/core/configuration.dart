@@ -45,6 +45,7 @@ import 'package:photos/services/collections_service.dart';
 import 'package:photos/services/favorites_service.dart';
 import "package:photos/services/home_widget_service.dart";
 import 'package:photos/services/ignored_files_service.dart';
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/machine_learning/ml_run_control.dart";
 import "package:photos/services/machine_learning/ml_service.dart";
@@ -265,6 +266,7 @@ class Configuration implements LockScreenHost, AccountSettingsHost {
     _key = null;
     _secretKey = null;
     clearAuthenticatedSession();
+    ImmichPeopleService.instance.clearSession();
     CollectionsService.instance.clearPendingShareRequests();
 
     await NotificationService.instance.clearAllScheduledNotifications(

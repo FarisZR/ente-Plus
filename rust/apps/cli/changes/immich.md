@@ -1,1 +1,1 @@
-- Added the optional `ente photos immich` command for syncing a private Immich library and encrypted People profiles on Ente Plus.
+- The optional `ente photos immich` worker now syncs Enhanced People through stock self-hosted Ente. Use `ente photos enhanced-people export` and `restore` for account-encrypted profiles, portraits and corrections.

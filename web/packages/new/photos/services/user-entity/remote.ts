@@ -9,8 +9,9 @@ import { apiURL } from "ente-base/origins";
 import { z } from "zod";
 import type { EntityType } from ".";
 
-// Diffs paginate by non-inclusive updatedAt, so equal timestamps cannot span pages.
-// Entity writes are not bulked, keeping same-timestamp groups below this limit.
+// Only the enhanced People reader and append-only editor use the deprecated
+// person type. Native key creation and in-place updates do not accept it.
+type ReadOrAppendType = EntityType | "person";
 const defaultDiffLimit = 500;
 
 export interface UserEntityChange {
@@ -29,6 +30,23 @@ const RemoteUserEntityChange = z.object({
     updatedAt: z.number(),
 });
 
+// Read the page before decrypting so older Museum timestamp boundaries can be
+// replayed without decrypting the same photos repeatedly.
+export const userEntityDiffPage = async (
+    type: ReadOrAppendType,
+    sinceTime: number,
+    limit = defaultDiffLimit,
+) => {
+    const res = await fetch(
+        await apiURL("/user-entity/entity/diff", { type, sinceTime, limit }),
+        { headers: await authenticatedRequestHeaders() },
+    );
+    ensureOk(res);
+    return z
+        .object({ diff: z.array(RemoteUserEntityChange) })
+        .parse(await res.json()).diff;
+};
+
 // Each diff contains at most one latest row or tombstone per entity ID.
 export const userEntityDiff = async (
     type: EntityType,
@@ -37,19 +55,7 @@ export const userEntityDiff = async (
 ): Promise<UserEntityChange[]> => {
     const decrypt = (encryptedData: string, decryptionHeader: string) =>
         decryptBlobBytes({ encryptedData, decryptionHeader }, entityKey);
-
-    const res = await fetch(
-        await apiURL("/user-entity/entity/diff", {
-            type,
-            sinceTime,
-            limit: defaultDiffLimit,
-        }),
-        { headers: await authenticatedRequestHeaders() },
-    );
-    ensureOk(res);
-    const diff = z
-        .object({ diff: z.array(RemoteUserEntityChange) })
-        .parse(await res.json()).diff;
+    const diff = await userEntityDiffPage(type, sinceTime);
     return Promise.all(
         diff.map(
             async ({ id, encryptedData, header, isDeleted, updatedAt }) => ({
@@ -64,7 +70,7 @@ export const userEntityDiff = async (
 };
 
 export const postUserEntity = async (
-    type: EntityType,
+    type: ReadOrAppendType,
     { encryptedData, decryptionHeader }: EncryptedBlobB64,
 ) => {
     const res = await fetch(await apiURL("/user-entity/entity"), {
@@ -113,9 +119,9 @@ export const RemoteUserEntityKey = z.object({
 
 export type RemoteUserEntityKey = z.infer<typeof RemoteUserEntityKey>;
 
-// Each entity type has one key; clients create it when this returns 404.
+// A 404 means the entity type has not been initialized.
 export const getUserEntityKey = async (
-    type: EntityType,
+    type: ReadOrAppendType,
 ): Promise<RemoteUserEntityKey | undefined> => {
     const res = await fetch(await apiURL("/user-entity/key", { type }), {
         headers: await authenticatedRequestHeaders(),

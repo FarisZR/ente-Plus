@@ -193,9 +193,13 @@ pub fn file_people<'a>(
 }
 
 pub async fn diff(session: &Session, since: i64) -> Result<Page> {
-    let entities = fetch_diff(session, ENTITY_TYPE, since).await?;
+    let entities = fetch_diff(session, ENTITY_TYPE, since, PAGE_SIZE).await?;
     let key = if entities.iter().any(|entity| !entity.is_deleted) {
-        Some(fetch_key(session).await?.ok_or(Error::MissingKey)?)
+        Some(
+            fetch_key(session, ENTITY_TYPE)
+                .await?
+                .ok_or(Error::MissingKey)?,
+        )
     } else {
         None
     };
@@ -208,11 +212,41 @@ pub(crate) async fn encrypted_page(
     key: &Key,
     since: i64,
 ) -> Result<Page> {
-    page(
-        fetch_diff(session, entity_type, since).await?,
-        since,
-        Some(key),
-    )
+    let mut limit = PAGE_SIZE;
+    loop {
+        let mut rows = fetch_diff(session, entity_type, since, limit).await?;
+        // Old Museum uses LIMIT without WITH TIES. Never advance past a
+        // potentially partial timestamp. The next request includes it again.
+        let full = rows.len() >= limit;
+        if rows
+            .windows(2)
+            .any(|pair| pair[0].updated_at > pair[1].updated_at)
+        {
+            return Err(Error::InvalidDiff("People diff is out of order"));
+        }
+        // More than the requested limit means WITH TIES already supplied
+        // the complete timestamp, even if it contains over 5000 rows.
+        if rows.len() == limit && !complete_boundary(&mut rows) {
+            if limit == 5000 {
+                return Err(Error::InvalidDiff(
+                    "cannot safely page 5000 records with one timestamp",
+                ));
+            }
+            limit = (2 * limit).min(5000);
+            continue;
+        }
+        let mut result = decode_page(rows, since, Some(key), entity_type != "person")?;
+        result.has_more = full;
+        return Ok(result);
+    }
+}
+
+fn complete_boundary(rows: &mut Vec<Entity>) -> bool {
+    let Some(last) = rows.last().map(|row| row.updated_at) else {
+        return false;
+    };
+    rows.retain(|row| row.updated_at < last);
+    !rows.is_empty()
 }
 
 #[derive(Deserialize)]
@@ -293,14 +327,19 @@ struct Entity {
     updated_at: i64,
 }
 
-async fn fetch_diff(session: &Session, entity_type: &str, since: i64) -> Result<Vec<Entity>> {
+async fn fetch_diff(
+    session: &Session,
+    entity_type: &str,
+    since: i64,
+    limit: usize,
+) -> Result<Vec<Entity>> {
     #[derive(Deserialize)]
     struct Response {
         diff: Vec<Entity>,
     }
     let query = [
         ("sinceTime", since.to_string()),
-        ("limit", PAGE_SIZE.to_string()),
+        ("limit", limit.to_string()),
         ("type", entity_type.to_owned()),
     ];
     let response: Response = http::retry(|| async {
@@ -319,7 +358,7 @@ async fn fetch_diff(session: &Session, entity_type: &str, since: i64) -> Result<
     Ok(response.diff)
 }
 
-async fn fetch_key(session: &Session) -> Result<Option<Key>> {
+pub(crate) async fn fetch_key(session: &Session, entity_type: &str) -> Result<Option<Key>> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct WrappedKey {
@@ -330,7 +369,7 @@ async fn fetch_key(session: &Session) -> Result<Option<Key>> {
         let response = session
             .api
             .get("/user-entity/key")
-            .query(&[("type", ENTITY_TYPE)])
+            .query(&[("type", entity_type)])
             .send()
             .await?;
         if response.status() == 404 {
@@ -352,6 +391,15 @@ async fn fetch_key(session: &Session) -> Result<Option<Key>> {
 }
 
 fn page(entities: Vec<Entity>, since: i64, key: Option<&Key>) -> Result<Page> {
+    decode_page(entities, since, key, true)
+}
+
+fn decode_page(
+    entities: Vec<Entity>,
+    since: i64,
+    key: Option<&Key>,
+    compressed: bool,
+) -> Result<Page> {
     if entities.iter().any(|entity| entity.updated_at <= since) {
         return Err(Error::InvalidDiff("entity is not newer than the cursor"));
     }
@@ -367,7 +415,7 @@ fn page(entities: Vec<Entity>, since: i64, key: Option<&Key>) -> Result<Page> {
         if entity.is_deleted {
             deleted.push(entity.id);
         } else {
-            let data = decrypt(&entity, key.ok_or(Error::MissingKey)?)?;
+            let data = decrypt(&entity, key.ok_or(Error::MissingKey)?, compressed)?;
             updated.push(RemotePerson {
                 id: entity.id,
                 updated_at: entity.updated_at,
@@ -383,17 +431,22 @@ fn page(entities: Vec<Entity>, since: i64, key: Option<&Key>) -> Result<Page> {
     })
 }
 
-fn decrypt(entity: &Entity, key: &Key) -> Result<String> {
+fn decrypt(entity: &Entity, key: &Key, gzipped: bool) -> Result<String> {
     let (Some(data), Some(header)) = (&entity.encrypted_data, &entity.header) else {
         return Err(Error::InvalidDiff("live entity without encrypted data"));
     };
-    let compressed = blob::decrypt(
+    let bytes = blob::decrypt(
         &b64::decode(data)?,
         &Header::try_from_slice(&b64::decode(header)?)?,
         key,
     )?;
+    if !gzipped {
+        // Authenticated binary data in the shared historical bucket cannot
+        // be a marked UTF-8 Plus record. Preserve its ID and timestamp only.
+        return Ok(String::from_utf8(bytes).unwrap_or_default());
+    }
     let mut json = String::new();
-    GzDecoder::new(compressed.as_slice())
+    GzDecoder::new(bytes.as_slice())
         .read_to_string(&mut json)
         .map_err(Error::Decompress)?;
     Ok(json)
@@ -434,6 +487,17 @@ mod tests {
             is_deleted: true,
             updated_at,
         }
+    }
+
+    #[test]
+    fn legacy_people_pages_replay_the_last_timestamp_without_skipping_ties() {
+        let mut rows = vec![tombstone("a", 9), tombstone("b", 10), tombstone("c", 10)];
+        assert!(complete_boundary(&mut rows));
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, "a");
+        let mut tied = vec![tombstone("a", 10), tombstone("b", 10)];
+        assert!(!complete_boundary(&mut tied));
+        assert!(tied.is_empty());
     }
 
     #[test]

@@ -1,7 +1,7 @@
 import type { PeopleConsentDialog } from "@/components/gallery";
 import { useModalVisibility } from "ente-base/components/utils/modal";
 import { useMLStatusSnapshot } from "ente-new/photos/components/utils/use-snapshot";
-import { isMLEnabled } from "ente-new/photos/services/ml";
+import { isMLEnabled, isMLSupported } from "ente-new/photos/services/ml";
 import { useCallback, useEffect, useRef, type ComponentProps } from "react";
 
 export const usePeopleEntry = ({
@@ -19,11 +19,16 @@ export const usePeopleEntry = ({
     const { show: showConsent, props: consentProps } = useModalVisibility();
     const pendingSearchReset = useRef<(() => void) | undefined>(undefined);
     useEffect(() => {
-        if (isCurrentDestination && !isSynced && mlStatus?.phase == "disabled")
+        if (
+            isCurrentDestination &&
+            !isSynced &&
+            (!isMLSupported || mlStatus?.phase == "disabled")
+        )
             onUnavailable();
     }, [isCurrentDestination, isSynced, mlStatus?.phase, onUnavailable]);
     const showPeople = useCallback(
         (resetSearch?: () => void) => {
+            if (!isSynced && !isMLSupported) return false;
             if (!isSynced && !isMLEnabled()) {
                 pendingSearchReset.current = resetSearch;
                 showConsent();
