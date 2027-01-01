@@ -82,7 +82,13 @@ class PersonService {
   static bool _syncRequested = false;
   static Future<void>? _syncFuture;
 
-  static PersonService get instance {
+  /// Takes over from [native] while a trusted worker recognizes people.
+  static PersonService? worker;
+
+  static PersonService get instance => worker ?? native;
+
+  /// The people which this device and other Ente apps group by themselves.
+  static PersonService get native {
     if (_instance == null) {
       throw Exception("PersonService not initialized");
     }

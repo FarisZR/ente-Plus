@@ -1,4 +1,5 @@
 use ente_photos::memories::CityLookup;
+pub use ente_photos::recognized::RecognizedFace;
 use ente_photos::rewind;
 pub use ente_photos::rewind::{
     Badge, BusiestDay, ColourOfTheYear, CrowdFavourite, Favourites, Finale, Globe, GlobePlace,
@@ -35,6 +36,7 @@ pub struct _RewindRequest {
     pub files: Vec<RewindFile>,
     pub people: Vec<RewindPerson>,
     pub me_person_id: Option<String>,
+    pub recognized_faces: Option<Vec<RecognizedFace>>,
     pub just_clustered: bool,
 }
 
@@ -356,10 +358,16 @@ pub fn compute_rewind(
 pub fn rewind_has_enough_ml(
     year: i32,
     files: Vec<RewindCoverageFile>,
+    needs_faces: bool,
     store: RustAutoOpaque<MlStore>,
 ) -> Result<bool, RewindError> {
     let store = store.blocking_read();
-    Ok(rewind::rewind_has_enough_ml(year, &files, &store.inner)?)
+    Ok(rewind::rewind_has_enough_ml(
+        year,
+        &files,
+        needs_faces,
+        &store.inner,
+    )?)
 }
 
 pub fn encode_rewind_state(state: RewindState) -> Result<Vec<u8>, RewindError> {

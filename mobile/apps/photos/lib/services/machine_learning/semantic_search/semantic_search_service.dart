@@ -30,17 +30,17 @@ class SemanticSearchService {
   static final SemanticSearchService instance =
       SemanticSearchService._privateConstructor();
 
-  final LRUMap<String, List<double>> _queryEmbeddingCache = LRUMap(20);
+  final LRUMap<(MLDataDB, String), List<double>> _queryEmbeddingCache = LRUMap(
+    20,
+  );
   static const kMinimumSimilarityThreshold = 0.175;
   MLDataDB get _mlDataDB =>
       isLocalGalleryMode ? MLDataDB.localGalleryInstance : MLDataDB.instance;
-  ClipVectorDB get _vectorDB => isLocalGalleryMode
-      ? ClipVectorDB.localGalleryInstance
-      : ClipVectorDB.instance;
 
   bool _textModelIsLoaded = false;
   Future<void>? _textModelLoad;
   Future<void>? _textModelRelease;
+  Future<void>? _sceneTextDownload;
   Timer? _textModelUnloadTimer;
   int _pendingTextEncodes = 0;
   final _textEncodeLock = Lock();
@@ -65,6 +65,36 @@ class SemanticSearchService {
     await _loadTextModel();
   }
 
+  /// Which photos and which text model answer a typed search. The worker's
+  /// photos need the text half of its model, so Ente's own keep answering until
+  /// that is on this device.
+  Future<MLDataDB> _searchDB() async {
+    final scenes = MLDataDB.scenes;
+    if (!identical(scenes, MLDataDB.workerScenes)) return scenes;
+    final assetsDir = await MLModelDownloadService.instance
+        .getAssetsDirectory();
+    if (await rust_ml.isSceneTextDownloaded(assetsDir: assetsDir) ||
+        await _mlDataDB.getClipIndexedFileCount() == 0) {
+      return scenes;
+    }
+    unawaited(
+      _sceneTextDownload ??= _downloadSceneText(
+        assetsDir,
+      ).whenComplete(() => _sceneTextDownload = null),
+    );
+    return _mlDataDB;
+  }
+
+  Future<void> _downloadSceneText(String assetsDir) async {
+    if (!await canUseHighBandwidth()) return;
+    try {
+      await rust_ml.downloadSceneText(assetsDir: assetsDir);
+      _logger.info("Downloaded the text model for the worker's scenes");
+    } catch (e, s) {
+      _logger.warning("Could not download the scene text model", e, s);
+    }
+  }
+
   bool isMagicSearchEnabledAndReady() {
     return hasGrantedMLConsent && _textModelIsLoaded;
   }
@@ -77,13 +107,15 @@ class SemanticSearchService {
   Future<void> _prepareVectorDbForSearchInternal() async {
     try {
       if (!flagService.hasGrantedMLConsent) return;
-      if (!await _vectorDB.isReady()) {
+      final db = await _searchDB();
+      final vectorDB = ClipVectorDB.of(db);
+      if (!await vectorDB.isReady()) {
         await Future.delayed(_vectorDbMigrationDelay);
         if (!flagService.hasGrantedMLConsent) return;
-        await _mlDataDB.checkMigrateFillClipVectorDB();
+        await db.checkMigrateFillClipVectorDB();
       }
-      if (await _vectorDB.isReady()) {
-        await _vectorDB.warmup();
+      if (await vectorDB.isReady()) {
+        await vectorDB.warmup();
       }
     } catch (e, s) {
       _logger.severe("Failed to prepare VectorDB for search", e, s);
@@ -151,13 +183,15 @@ class SemanticSearchService {
         showThreshold = true;
       }
     }
-    final textEmbedding = await _getTextEmbedding(query);
+    final db = await _searchDB();
+    final textEmbedding = await _getTextEmbedding(query, db);
 
     final minimumSimilarity =
         similarityThreshold ?? kMinimumSimilarityThreshold;
     final similarityResults = await _getSimilarities(
       {query: textEmbedding},
       minimumSimilarityMap: {query: minimumSimilarity},
+      db: db,
     );
     final queryResults = similarityResults[query] ?? <QueryResult>[];
     final Map<int, double> fileIDToScoreMap = {};
@@ -200,7 +234,8 @@ class SemanticSearchService {
 
     _logger.info(results.length.toString() + " results");
 
-    if (deletedEntries.isNotEmpty) {
+    // The worker takes care of its own index.
+    if (deletedEntries.isNotEmpty && identical(db, _mlDataDB)) {
       unawaited(_mlDataDB.deleteClipEmbeddings(deletedEntries));
     }
 
@@ -253,7 +288,7 @@ class SemanticSearchService {
     Map<String, double> queryToScore,
   ) async {
     final queries = queryToScore.keys.toList(growable: false);
-    final matches = await (await _mlDataDB.store).discoverMatches(
+    final matches = await (await MLDataDB.scenes.store).discoverMatches(
       queries: [
         for (final query in queries)
           rust.DiscoverQuery(
@@ -283,7 +318,7 @@ class SemanticSearchService {
     _logger.info("Initializing ClipText");
     try {
       await _textModelRelease;
-      await _encodeText("warm up text encoder");
+      await _encodeText("warm up text encoder", await _searchDB());
       _textModelIsLoaded = true;
       _scheduleTextModelUnload();
       _logger.info("Clip text model loaded");
@@ -317,18 +352,18 @@ class SemanticSearchService {
     }
   }
 
-  Future<List<double>> _getTextEmbedding(String query) async {
+  Future<List<double>> _getTextEmbedding(String query, MLDataDB db) async {
     _logger.info("Searching for ${kDebugMode ? query : ''}");
-    final cachedResult = _queryEmbeddingCache.get(query);
+    final cachedResult = _queryEmbeddingCache.get((db, query));
     if (cachedResult != null) {
       return cachedResult;
     }
     _pendingTextEncodes++;
     _textModelUnloadTimer?.cancel();
     try {
-      final textEmbedding = await _encodeText(query);
+      final textEmbedding = await _encodeText(query, db);
       _textModelIsLoaded = true;
-      _queryEmbeddingCache.put(query, textEmbedding);
+      _queryEmbeddingCache.put((db, query), textEmbedding);
       return textEmbedding;
     } finally {
       _pendingTextEncodes--;
@@ -336,14 +371,17 @@ class SemanticSearchService {
     }
   }
 
-  Future<List<double>> _encodeText(String text) async {
+  Future<List<double>> _encodeText(String text, MLDataDB db) async {
+    final workerScenes = identical(db, MLDataDB.workerScenes);
     try {
       final assetsDir = await MLModelDownloadService.instance
           .getAssetsDirectory();
-      final hasModel = await rust_ml.isClipTextDownloaded(
-        assetsDir: assetsDir,
-        includeVocab: false,
-      );
+      final hasModel = workerScenes
+          ? await rust_ml.isSceneTextDownloaded(assetsDir: assetsDir)
+          : await rust_ml.isClipTextDownloaded(
+              assetsDir: assetsDir,
+              includeVocab: false,
+            );
       if (!hasModel && !(isLocalGalleryMode || await canUseHighBandwidth())) {
         throw WiFiUnavailableError(
           "Could not download clip text model because high bandwidth "
@@ -352,7 +390,7 @@ class SemanticSearchService {
       }
       final enableWebGpu = await webGpuExecutionPolicy.isEligible();
       return await _textEncodeLock.synchronized(
-        () => _runClipText(text, assetsDir, enableWebGpu),
+        () => _runClipText(text, assetsDir, enableWebGpu, workerScenes),
       );
     } on WiFiUnavailableError catch (e, s) {
       _logger.warning(
@@ -374,11 +412,16 @@ class SemanticSearchService {
     String text,
     String assetsDir,
     bool enableWebGpu,
+    bool workerScenes,
   ) async {
     await rust_ml.setMlExecutionConfig(enableWebgpu: enableWebGpu);
     try {
       final result = await rust_ml.runClipTextRust(
-        req: rust_ml.RunClipTextRequest(text: text, assetsDir: assetsDir),
+        req: rust_ml.RunClipTextRequest(
+          text: text,
+          assetsDir: assetsDir,
+          workerScenes: workerScenes,
+        ),
       );
       return List<double>.from(result.embedding, growable: false);
     } on rust_ml.RustMlError_CorruptModel catch (e) {
@@ -391,13 +434,15 @@ class SemanticSearchService {
   Future<Map<String, List<QueryResult>>> _getSimilarities(
     Map<String, List<double>> textQueryToEmbeddingMap, {
     required Map<String, double> minimumSimilarityMap,
+    required MLDataDB db,
   }) async {
-    if (await _canUseVectorDbForSearch()) {
+    if (await _canUseVectorDbForSearch(db)) {
       final startTime = DateTime.now();
       try {
         final queryResults = await _computeSimilaritiesWithVectorDb(
           textQueryToEmbeddingMap,
           minimumSimilarityMap,
+          ClipVectorDB.of(db),
         );
         final endTime = DateTime.now();
         _logger.info(
@@ -420,7 +465,11 @@ class SemanticSearchService {
     final startTime = DateTime.now();
     final Map<String, List<QueryResult>> queryResults = await ClipSimilarityScan
         .instance
-        .computeSimilarities(textQueryToEmbeddingMap, minimumSimilarityMap);
+        .computeSimilarities(
+          textQueryToEmbeddingMap,
+          minimumSimilarityMap,
+          db: db,
+        );
     final endTime = DateTime.now();
     _logger.info(
       "computingSimilarities (full scan) took for ${textQueryToEmbeddingMap.length} queries " +
@@ -434,13 +483,14 @@ class SemanticSearchService {
   Future<Map<String, List<QueryResult>>> _computeSimilaritiesWithVectorDb(
     Map<String, List<double>> textQueryToEmbeddingMap,
     Map<String, double> minimumSimilarityMap,
+    ClipVectorDB vectorDB,
   ) async {
     final queryResults = <String, List<QueryResult>>{};
     for (final entry in textQueryToEmbeddingMap.entries) {
       final query = entry.key;
       final minimumSimilarity = minimumSimilarityMap[query]!;
       final textEmbedding = entry.value;
-      queryResults[query] = await _vectorDB.searchSimilaritiesWithinThreshold(
+      queryResults[query] = await vectorDB.searchSimilaritiesWithinThreshold(
         textEmbedding,
         minimumSimilarity,
       );
@@ -448,9 +498,9 @@ class SemanticSearchService {
     return queryResults;
   }
 
-  Future<bool> _canUseVectorDbForSearch() async {
+  Future<bool> _canUseVectorDbForSearch(MLDataDB db) async {
     if (!flagService.hasGrantedMLConsent) return false;
-    if (await _vectorDB.isReady()) return true;
+    if (await ClipVectorDB.of(db).isReady()) return true;
     // Keep interactive search responsive: prepare/migrate in the background and
     // immediately fall back to a full similarity scan for this request.
     unawaited(_prepareVectorDbForSearch());

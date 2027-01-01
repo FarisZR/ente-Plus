@@ -88,8 +88,7 @@ class _MemoryLanePageState extends State<MemoryLanePage>
   static const int _frameBuildConcurrency = 6;
 
   final Logger _logger = Logger("MemoryLanePage");
-  MLDataDB get _mlDataDB =>
-      isLocalGalleryMode ? MLDataDB.localGalleryInstance : MLDataDB.instance;
+  MLDataDB get _mlDataDB => MLDataDB.people;
   late final AnimationController _cardTransitionController;
   double _stackProgress = 0;
   late final ValueNotifier<double> _stackProgressNotifier;

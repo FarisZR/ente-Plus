@@ -2,13 +2,14 @@
 
 Sign in to your existing self-hosted Ente server from Ente Plus Photos. The browser and desktop apps connect only to Ente for People. Use the [trusted worker](README.md) to process photos and publish profiles. It needs outbound access to Ente. You don't need to expose a worker port, set a second URL in Photos, or patch the Ente server.
 
-After the first profiles sync, open **People** and look for **Enhanced face recognition** under the heading. The browser and desktop apps show the same groups. Desktop machine learning can stay off, or you can leave it on for scene search. Without a valid enhanced profile, desktop keeps its standard People experience and the browser hides the People entry. Accounts on Ente's hosted service skip enhanced sync.
+After the first profiles sync, open **People** and look for **Enhanced face recognition** under the heading. The browser and desktop apps show the same groups. Desktop machine learning can stay off, or you can leave it on for scene search, which still uses Ente's own model here. Without a valid enhanced profile, desktop keeps its standard People experience and the browser hides the People entry. Accounts on Ente's hosted service skip enhanced sync.
 
 ## Finding and correcting people
 
 - Open **People** to browse the groups. Named people appear first. People without a name show only a portrait and photo count. You can sort by count or name.
 - Open a profile to browse its photos. Pick additional people to see photos they share. **Only them** checks the profiles available in the index. Faces the worker has not grouped can still appear in the photo.
 - Click a profile name or use its menu to add, change, or clear a name. Named people appear in global search. A photo's Info panel also links to its matching profiles.
+- Set birthdays and choose who you are in the [Android app](ANDROID.md#people). They stay in place when you edit the same profile here.
 - To combine two profiles, open one, choose **Merge people**, then choose the other profile to keep. To combine several, Ctrl-click or Cmd-click the profiles in the overview and choose **Merge people**. On a touch screen, long-press a profile to start selecting. The profile you keep supplies the name and portrait.
 - To correct a false match, select photos in a person's gallery and choose **Remove from person**. You can also right-click a photo. The originals stay in the library.
 - To hide an entire profile from People and search, choose **Ignore**. Use **People changes** in the overview to show an ignored profile, undo a merge, or restore a removed match. The button appears when there is a correction you can undo.

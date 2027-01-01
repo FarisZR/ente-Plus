@@ -54,10 +54,11 @@ impl MlReadiness {
         };
         let earlier_years_indexed = has_enough_ml(library.earlier_ml_coverage(request, store)?);
         Ok(Self {
-            coverage: Some(library.ml_coverage(store)?),
+            coverage: Some(library.ml_coverage(request, store)?),
             earlier_years_indexed,
             earlier_years_clustered: earlier_years_indexed
                 && (request.just_clustered
+                    || !request.needs_indexed_faces()
                     || !store.has_faces_to_cluster(&library.file_ids_before_year(request))?),
         })
     }

@@ -16,6 +16,10 @@ KEY = STATE / "worker.key"
 VAULT = STATE / "vault.key"
 ADMIN = STATE / "admin.json"
 MODEL = os.environ.get("FACE_MODEL", "antelopev2")
+# The app can only read this model. It knows Ente's themes and your searches
+# in the same model's terms.
+SCENE_MODEL = "ViT-SO400M-16-SigLIP2-384__webli"
+SCENES = os.environ.get("SCENES", "on") != "off"
 PERMISSIONS = ["asset.read", "face.read", "person.read", "library.read", "library.update", "queue.read"]
 
 
@@ -92,8 +96,9 @@ def provision():
         ml["enabled"] = True
         ml["facialRecognition"].update(enabled=True, modelName=MODEL,
                                       minScore=0.7, maxDistance=0.42, minFaces=3)
-        for task in ("clip", "ocr"):
-            ml[task]["enabled"] = False
+        ml["ocr"]["enabled"] = False
+        # Set up with every start, see configure_scenes.
+        ml["clip"]["enabled"] = False
         for queue in ("thumbnailGeneration", "metadataExtraction", "faceDetection"):
             config["job"][queue]["concurrency"] = 1
         config["image"]["preview"]["size"] = 1080
@@ -113,6 +118,31 @@ def require_setup():
     if not KEY.exists() or not VAULT.exists():
         raise RuntimeError("run the worker setup command first")
     os.environ["ENTE_CLI_VAULT_KEY"] = VAULT.read_text().strip()
+
+
+def configure_scenes():
+    """Also reaches a library from before scenes, or one that had them off."""
+    wait_ready()
+    token = api("auth/login", json.loads(ADMIN.read_text()))["accessToken"]
+    try:
+        config = api("system-config", token=token)
+        clip = config["machineLearning"]["clip"]
+        search = config["job"]["smartSearch"]
+        wanted = {"enabled": SCENES, "modelName": SCENE_MODEL if SCENES else clip["modelName"]}
+        if {**clip, **wanted} != clip or search["concurrency"] != 1:
+            clip.update(wanted)
+            search["concurrency"] = 1
+            api("system-config", config, token, "PUT")
+        if SCENES:
+            # Only photos without a result. Immich gives up on them when it is
+            # interrupted or still downloading the model.
+            try:
+                api("jobs/smartSearch", {"command": "start", "force": False}, token, "PUT")
+            except HTTPError as error:
+                if error.code != 400:  # Already running
+                    raise
+    finally:
+        api("auth/logout", {}, token)
 
 
 def batch_capacity():
@@ -135,7 +165,7 @@ def sync(args, publish_only=False):
                "--url", IMMICH, "--api-key-file", str(KEY), "--no-input",
                "--jobs", os.environ.get("WORKER_JOBS", "2"),
                "--batch-size", str(batch),
-               "--face-reader", "--json", *args]
+               "--face-reader", *(["--scenes"] if SCENES else []), "--json", *args]
     result = subprocess.run(command, stdout=subprocess.PIPE, text=True)
     if result.stdout:
         print(result.stdout.strip())
@@ -186,11 +216,20 @@ def main():
     if cmd != "run" or args:
         raise ValueError("expected setup, sync, export, restore or run")
     interval = max(60, int(os.environ.get("SYNC_SECONDS", "300")))
+    configure_scenes()
     run(interval)
+
+
+def retry_scenes():
+    try:
+        configure_scenes()
+    except (URLError, TimeoutError, ConnectionError, RuntimeError) as error:
+        print("Could not ask Immich for the missing scenes:", error, file=sys.stderr)
 
 
 def run(interval):
     publish_only = False
+    asked = 0, 0
     while True:
         status, report = sync([], publish_only)
         if status:
@@ -217,6 +256,12 @@ def run(interval):
         else:
             publish_only = False
             if not report["remaining"]:
+                missing = report["previews"] - report["scenes"] if SCENES else 0
+                # A photo which Immich cannot read at all would otherwise keep
+                # the model in memory forever.
+                if missing and (missing != asked[0] or time.monotonic() - asked[1] > 3600):
+                    asked = missing, time.monotonic()
+                    retry_scenes()
                 time.sleep(interval)
 
 

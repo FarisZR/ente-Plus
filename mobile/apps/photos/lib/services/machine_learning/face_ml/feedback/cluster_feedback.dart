@@ -8,9 +8,11 @@ import "package:photos/core/event_bus.dart";
 import "package:photos/db/files_db.dart";
 import "package:photos/db/ml/cluster_centroid_vector_db.dart";
 import "package:photos/db/ml/db.dart";
+import "package:photos/db/ml/worker_faces_db.dart";
 import "package:photos/events/people_changed_event.dart";
 import "package:photos/models/base/id.dart";
 import "package:photos/models/file/file.dart";
+import "package:photos/models/immich_people.dart";
 import "package:photos/models/ml/face/person.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/machine_learning/face_ml/face_clustering/face_clustering.dart";
@@ -21,6 +23,7 @@ import "package:photos/services/machine_learning/face_ml/feedback/store_cluster_
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/machine_learning/ml_result.dart";
 import "package:photos/services/search_service.dart";
+import "package:photos/services/worker_person_service.dart";
 
 class ClusterSuggestion {
   final PersonEntity person;
@@ -46,7 +49,13 @@ class ClusterFeedbackService<T> {
   static const int _allPeopleSuggestionVectorResultCount = 120;
 
   ClusterFeedbackService._privateConstructor();
-  late final mlDataDB = MLDataDB.instance;
+  MLDataDB get mlDataDB => MLDataDB.people;
+
+  /// Compares faces by itself, without any embeddings on this device.
+  WorkerFacesDB? get _worker => switch (mlDataDB) {
+    final WorkerFacesDB db => db,
+    _ => null,
+  };
   // Person suggestions belong to the Ente account, not the local gallery.
   MLDataDB get _mlDataDBForCentroidVectorDb => MLDataDB.instance;
   ClusterCentroidVectorDB get _clusterCentroidVectorDB =>
@@ -226,6 +235,7 @@ class ClusterFeedbackService<T> {
   Future<Map<String, String>> _moveFacesToNewClusters(
     List<String> faceIDs,
   ) async {
+    if (_worker case final worker?) return worker.detachFaces(faceIDs);
     final reclustered = await FaceClustering.instance.reclusterFaces(
       faceIDs,
       fileIDToCreationTime: await FilesDB.instance.getFileIDToCreationTime(),
@@ -244,14 +254,21 @@ class ClusterFeedbackService<T> {
     return {...reclustered, ...withoutEmbedding};
   }
 
+  Future<String> _moveFaceToNewCluster(String faceID) async {
+    final clusterID =
+        (await _worker?.detachFaces([faceID]))?[faceID] ?? newClusterID();
+    if (_worker == null) {
+      await mlDataDB.forceUpdateClusterIds({faceID: clusterID});
+    }
+    return clusterID;
+  }
+
   Future<String> removeFaceFromPerson(
     String faceID,
     PersonEntity person,
   ) async {
     try {
-      final updatedClusterID = newClusterID();
-      final newFaceIdToClusterID = {faceID: updatedClusterID};
-      await mlDataDB.forceUpdateClusterIds(newFaceIdToClusterID);
+      final updatedClusterID = await _moveFaceToNewCluster(faceID);
 
       // Record rejection so the removed face is not suggested again.
       final notClusterIdToPersonId = {updatedClusterID: person.remoteID};
@@ -319,9 +336,7 @@ class ClusterFeedbackService<T> {
     String? clusterID,
   }) async {
     try {
-      final updatedClusterID = newClusterID();
-      final newFaceIdToClusterID = {faceID: updatedClusterID};
-      await mlDataDB.forceUpdateClusterIds(newFaceIdToClusterID);
+      final updatedClusterID = await _moveFaceToNewCluster(faceID);
 
       Bus.instance.fire(
         PeopleChangedEvent(
@@ -340,6 +355,9 @@ class ClusterFeedbackService<T> {
   Future<List<ClusterSuggestion>> getAllLargePersonSuggestions() async {
     final personsMap = await PersonService.instance.getPersonsMap();
     if (personsMap.isEmpty) return [];
+    if (await _worker?.suggestions() case final suggestions?) {
+      return _getAllWorkerSuggestions(personsMap, suggestions);
+    }
     if (flagService.clusteringV2) {
       return _getAllGraphSuggestions(personsMap);
     }
@@ -885,6 +903,53 @@ class ClusterFeedbackService<T> {
     }
   }
 
+  /// The closest group of every person, and each group for one person only.
+  Future<List<ClusterSuggestion>> _getAllWorkerSuggestions(
+    Map<String, PersonEntity> personsMap,
+    List<ImmichSuggestion> suggestions,
+  ) async {
+    final best = <String, ImmichSuggestion>{};
+    final persons = <String>{};
+    for (final suggestion in suggestions) {
+      if (!best.containsKey(suggestion.clusterID) &&
+          persons.add(suggestion.personID)) {
+        best[suggestion.clusterID] = suggestion;
+      }
+    }
+    final files = await _filesByCluster(best.keys.toSet());
+    final faceIDs = await mlDataDB.getClusterToFaceIDs(best.keys.toSet());
+    return [
+      for (final MapEntry(key: clusterID, value: suggestion) in best.entries)
+        if ((personsMap[suggestion.personID], files[clusterID]) case (
+          final person?,
+          final files?,
+        ))
+          ClusterSuggestion(
+            person,
+            clusterID,
+            suggestion.distance,
+            true,
+            files,
+            faceIDs[clusterID]!.toList(),
+          ),
+    ];
+  }
+
+  Future<Map<String, List<EnteFile>>> _filesByCluster(
+    Set<String> clusterIDs,
+  ) async {
+    final clusters = await mlDataDB.getFileIdToClusterIDSetForCluster(
+      clusterIDs,
+    );
+    final result = <String, List<EnteFile>>{};
+    for (final file in await SearchService.instance.getAllFilesForSearch()) {
+      for (final id in clusters[file.uploadedFileID] ?? const <String>{}) {
+        (result[id] ??= []).add(file);
+      }
+    }
+    return result;
+  }
+
   Future<List<ClusterSuggestion>> _getAllGraphSuggestions(
     Map<String, PersonEntity> personsMap,
   ) async {
@@ -1112,6 +1177,8 @@ class ClusterFeedbackService<T> {
     required String personClusterID,
     bool firePeopleChangedEvent = true,
   }) async {
+    // The worker has already linked the groups it is certain about.
+    if (_worker != null) return null;
     final faceIDs = await mlDataDB.getFaceIDsForCluster(personClusterID);
 
     if (faceIDs.length < 2 * kMinimumClusterSizeSearchResult) {
@@ -1160,6 +1227,25 @@ class ClusterFeedbackService<T> {
     }
 
     return suggestions.map((s) => s.$1).toSet();
+  }
+
+  Future<void> addClustersToExistingPerson({
+    required PersonEntity person,
+    required Iterable<String> clusterIDs,
+  }) async {
+    if (_worker case final worker?) {
+      await worker.assignClustersToPerson(
+        personID: person.remoteID,
+        clusterIDs: clusterIDs,
+      );
+      Bus.instance.fire(
+        PeopleChangedEvent(type: PeopleEventType.addedClusterToPerson),
+      );
+      return;
+    }
+    for (final clusterID in clusterIDs) {
+      await addClusterToExistingPerson(person: person, clusterID: clusterID);
+    }
   }
 
   Future<void> addClusterToExistingPerson({
@@ -1225,6 +1311,12 @@ class ClusterFeedbackService<T> {
     var automaticallyMerged = false;
 
     try {
+      if (PersonService.instance case final WorkerPersonService worker) {
+        ignoredPersons.addAll(await worker.ignore(remainingClusterIDs));
+        assignedClusterIDs.addAll(remainingClusterIDs);
+        remainingClusterIDs.clear();
+        onProgress?.call(total, total);
+      }
       // Automatic merges can satisfy other requested clusters in the batch.
       while (remainingClusterIDs.isNotEmpty) {
         final clusterID = remainingClusterIDs.first;
@@ -1259,6 +1351,7 @@ class ClusterFeedbackService<T> {
   }
 
   Future<Map<String, List<String>>> splitCluster(String clusterID) async {
+    if (_worker case final worker?) return worker.split(clusterID);
     final faceIDs = await mlDataDB.getFaceIDsForCluster(clusterID);
     final fileIDToCreationTime = await FilesDB.instance
         .getFileIDToCreationTime();
@@ -1327,6 +1420,13 @@ class ClusterFeedbackService<T> {
     double maxMeanDistance = 0.65,
     double goodMeanDistance = 0.45,
   }) async {
+    if (await _worker?.suggestions() case final suggestions?) {
+      return [
+        for (final suggestion in suggestions)
+          if (suggestion.personID == p.remoteID)
+            (suggestion.clusterID, suggestion.distance, true),
+      ];
+    }
     if (flagService.clusteringV2) {
       final graphSuggestions = await (await mlDataDB.store).graphSuggestions(
         personId: p.remoteID,
@@ -1637,7 +1737,7 @@ class ClusterFeedbackService<T> {
     List<ClusterSuggestion> suggestions, {
     bool onlySortBigSuggestions = true,
   }) async {
-    if (suggestions.isEmpty) {
+    if (suggestions.isEmpty || _worker != null) {
       debugPrint('No suggestions to sort');
       return;
     }

@@ -85,10 +85,9 @@ void main() {
       final people = ImmichPeopleService(
         entities: () => entities,
         owner: () => owner,
-        visibleFiles: () =>
-            fail("background check should not materialize the gallery"),
+        files: () => fail("background check should not read the gallery"),
+        activate: (_, _) {},
       );
-      addTearDown(people.dispose);
       Future<bool> active([MLMode mode = MLMode.enteGallery]) =>
           useImmichForFaces(
             mode,
@@ -160,16 +159,20 @@ void main() {
       final faces = {3: faceMlVersion};
       final pets = {1: petMlVersion, 3: petMlVersion - 1};
       final worker = IndexingCoverage(clip: clip);
-      expect(worker.completeIDs, {1, 3});
       expect(worker.pending(1), isFalse);
       expect(worker.needsFaces(2), isFalse);
       expect(worker.needsClip(2), isTrue);
       expect(worker.pending(4), isTrue);
       final withPets = IndexingCoverage(clip: clip, pets: pets);
-      expect(withPets.completeIDs, {1});
+      expect(withPets.pending(1), isFalse);
       expect(withPets.needsPets(3), isTrue);
+      // The worker also recognized what the photos show.
+      final onlyPets = IndexingCoverage(pets: pets);
+      expect(onlyPets.needsClip(4), isFalse);
+      expect([1, 3].where(onlyPets.pending), [3]);
+      expect(const IndexingCoverage().pending(4), isFalse);
       final native = IndexingCoverage(clip: clip, faces: faces);
-      expect(native.completeIDs, {3});
+      expect(native.pending(3), isFalse);
       expect(native.needsFaces(1), isTrue);
       expect(native.needsClip(1), isFalse);
       expect(faces, {3: faceMlVersion});

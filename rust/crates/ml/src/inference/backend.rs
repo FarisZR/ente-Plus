@@ -13,6 +13,8 @@ pub(crate) enum ExecutionMode {
     PlatformDefault,
     GpuPreferred,
     CpuOnly,
+    /// For something that a person is waiting for.
+    CpuInteractive,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

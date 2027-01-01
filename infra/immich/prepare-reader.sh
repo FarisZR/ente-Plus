@@ -1,7 +1,9 @@
 #!/bin/sh
 # Runs only inside the private, dedicated Immich stack. The Photos worker
-# gets a separate login with SELECT on one aggregate view. It never needs the
-# Immich database password, per-face vectors or access to the Ente database.
+# gets a separate login which can read three things: the average face of every
+# profile, the faces which make up a profile, and what each photo shows. It
+# never needs the Immich database password, other tables or access to the Ente
+# database.
 set -eu
 umask 077
 export PGCONNECT_TIMEOUT=5
@@ -49,7 +51,32 @@ CREATE OR REPLACE VIEW ente_plus.centroids WITH (security_barrier = true) AS
    AND a."libraryId" IS NOT NULL AND a."deletedAt" IS NULL
    AND NOT a."isOffline" AND a.visibility = 'timeline'
  GROUP BY a."libraryId", f."personGroupId";
+CREATE OR REPLACE VIEW ente_plus.faces WITH (security_barrier = true) AS
+ SELECT a."libraryId" AS library, f."personGroupId" AS person, a.id AS asset,
+        f."boundingBoxX1" AS x1, f."boundingBoxY1" AS y1,
+        f."boundingBoxX2" AS x2, f."boundingBoxY2" AS y2,
+        f."imageWidth" AS width, f."imageHeight" AS height, s.embedding
+ FROM public.face_search s
+ JOIN public.asset_face f ON f.id = s."faceId"
+ JOIN public.asset a ON a.id = f."assetId"
+ WHERE f."personGroupId" IS NOT NULL AND f."deletedAt" IS NULL
+   AND f."isVisible" AND f."sourceType" = 'machine-learning'
+   AND a."libraryId" IS NOT NULL AND a."deletedAt" IS NULL
+   AND NOT a."isOffline" AND a.visibility = 'timeline';
+-- Not a view: that would prevent Immich from changing the size of its
+-- embeddings, which it does whenever it is told to use another model.
+CREATE OR REPLACE FUNCTION ente_plus.scenes(library uuid, assets uuid[])
+RETURNS TABLE (asset uuid, embedding text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public AS '
+ SELECT a.id, s.embedding::text
+ FROM public.smart_search s
+ JOIN public.asset a ON a.id = s."assetId"
+ WHERE a."libraryId" = $1 AND a.id = ANY ($2) AND a."deletedAt" IS NULL
+   AND NOT a."isOffline" AND a.visibility = ''timeline''
+';
+REVOKE ALL ON FUNCTION ente_plus.scenes(uuid, uuid[]) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION ente_plus.scenes(uuid, uuid[]) TO ente_face_reader;
 GRANT USAGE ON SCHEMA ente_plus TO ente_face_reader;
-GRANT SELECT ON ente_plus.centroids TO ente_face_reader;
+GRANT SELECT ON ente_plus.centroids, ente_plus.faces TO ente_face_reader;
 COMMIT;
 SQL

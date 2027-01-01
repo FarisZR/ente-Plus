@@ -26,7 +26,8 @@ flatpak run io.github.FarisZR.EntePlus
 - **Settings → Gallery → Hide RAW photos in gallery and albums** filters the photo grids independently of backup. Search, counts and configured album covers remain available.
 - RAW photos carry a small **RAW** label in photo grids, and the People worker recognizes faces in them.
 - Android now prioritizes visible thumbnails, limits concurrent work and drops obsolete loads during fast scrolls. See [scroll measurements and how to repeat them](infra/plus/GALLERY.md).
-- **People** on [Android](infra/immich/ANDROID.md), [desktop and web](infra/immich/WEB.md) show the same profiles, combine likely duplicates and sync your corrections. Select several people to merge or hide them together. Undo a merge to keep two people separate. Native Ente face data remains available and scene search is unchanged.
+- **People** on [Android](infra/immich/ANDROID.md), [desktop and web](infra/immich/WEB.md) show the same profiles, combine likely duplicates and sync your corrections. Select several people to merge or hide them together. Undo a merge to keep two people separate. Native Ente face data remains available.
+- Every feature of the Android app that depends on people or scenes uses the [worker's results](infra/immich/ANDROID.md), from birthdays and Memory Lane to search, Discover and similar photos. The worker uses a [much larger model](infra/immich/RECOGNITION.md#scene-recognition) than a phone can run.
 
 ## Enhanced People on stock Ente
 

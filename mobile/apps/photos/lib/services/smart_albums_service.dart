@@ -10,6 +10,7 @@ import "package:photos/models/local_entity_data.dart";
 import "package:photos/service_locator.dart"
     show entityService, hasGrantedMLConsent;
 import "package:photos/services/collections_service.dart";
+import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/search_service.dart";
 
 class SmartAlbumsService {
@@ -135,7 +136,9 @@ class SmartAlbumsService {
         continue;
       }
 
-      final updatedAtMap = await entityService.getUpdatedAts(
+      final peopleEntities =
+          PersonService.worker?.entityService ?? entityService;
+      final updatedAtMap = await peopleEntities.getUpdatedAts(
         EntityType.cgroup,
         config.personIDs.toList(),
       );

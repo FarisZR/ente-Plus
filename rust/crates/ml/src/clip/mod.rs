@@ -1,8 +1,10 @@
 mod image;
+mod scene_text;
 mod text;
 mod tokenizer;
 
 pub(super) use image::{ClipImageInput, prepare_clip_image_input, run_clip_image};
+pub(super) use scene_text::{release_words, run_scene_text_query};
 pub(super) use text::run_clip_text_query;
 pub(super) use tokenizer::tokenize_clip_text;
 

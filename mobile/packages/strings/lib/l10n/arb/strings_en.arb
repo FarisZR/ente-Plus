@@ -3205,49 +3205,8 @@
   "pendingSyncs": "Warning",
   "pendingSyncsWarningBody": "Some of your codes have not been backed up.\n\nPlease ensure that you have a backup for these codes before you logout.",
   "people": "People",
-  "immichUnnamedPerson": "Unnamed person",
-  "immichUnnamedPeople": "Unnamed people",
-  "immichNamedPeople": "Named people",
-  "immichHiddenPeople": "Hidden people",
-  "immichHidePeople": "{count, plural, one{Hide {count} person?} other{Hide {count} people?}}",
-  "@immichHidePeople": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "immichHidePeopleDescription": "They won’t appear in People. You can bring them back from Hidden people.",
-  "immichUnhidePeople": "{count, plural, one{Unhide {count} person?} other{Unhide {count} people?}}",
-  "@immichUnhidePeople": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "immichMergePeople": "Merge {count} people?",
-  "@immichMergePeople": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "immichMergePeopleDescription": "Tap the person to keep. All photos move under that name and portrait. You can undo this with Separate groups.",
-  "immichRemovedMatches": "Removed matches",
-  "immichRestoreMatch": "Restore this match?",
-  "immichUnmerge": "Separate groups",
-  "immichUnmergeQuestion": "Separate this group?",
-  "immichUnmergeDescription": "These photos will appear under a separate person again.",
-  "immichOriginalPeople": "On-device people",
-  "immichPauseNativeFaces": "Pause on-device face recognition",
-  "immichPauseNativeFacesDescription": "Use enhanced face recognition for People. This device keeps your existing Ente profiles and pauses adding new matches to them. Scene search still works. New scene results stay on this device until another device indexes those photos with face recognition enabled.",
-  "immichRefreshPeople": "Refresh people",
-  "immichClearName": "Clear name",
-  "immichNoPeople": "No people to show",
-  "immichSaveFailure": "Couldn’t save all changes. Check your connection and try again.",
-  "immichRefreshFailure": "Couldn’t refresh people. Showing the saved copy.",
+  "immichPauseNativeFaces": "Pause recognition on this device",
+  "immichPauseNativeFacesDescription": "Your worker recognizes people and what your photos show, for every part of the app. This device stops doing the same work and adds no new matches to your regular Ente profiles. Turn this off if your worker stops running.",
   "peopleAutoAddDesc": "Automatically add photos of the selected people to this album",
   "@peopleAutoAddDesc": {
     "description": "The message the copy should convey is that photos or videos containing the selected people's faces will be automatically added to this album"

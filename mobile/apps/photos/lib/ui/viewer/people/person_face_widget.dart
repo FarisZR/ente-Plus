@@ -9,6 +9,7 @@ import "package:photos/core/configuration.dart";
 import "package:photos/core/event_bus.dart";
 import "package:photos/db/files_db.dart";
 import "package:photos/db/ml/db.dart";
+import "package:photos/db/ml/worker_faces_db.dart";
 import "package:photos/db/offline_files_db.dart";
 import "package:photos/events/contacts_changed_event.dart";
 import "package:photos/events/people_changed_event.dart";
@@ -299,8 +300,19 @@ class _PersonFaceWidgetState extends State<PersonFaceWidget>
     _logger.warning(
       "Thumbnail fallback also unavailable for $personOrClusterId.",
     );
-    return null;
+    return _workerPortrait();
   }
+
+  // Larger covers look better when cut from the photo. For smaller ones, that
+  // would download the photo of every person without showing more detail.
+  static const _portraitPixelWidth = 480;
+
+  Future<Uint8List?> _workerPortrait() async => switch (MLDataDB.people) {
+    final WorkerFacesDB worker => await worker.portrait(
+      widget.personId ?? widget.clusterID!,
+    ),
+    _ => null,
+  };
 
   Future<Uint8List?> _getFaceCrop({
     required int generation,
@@ -310,9 +322,7 @@ class _PersonFaceWidgetState extends State<PersonFaceWidget>
       final String personOrClusterId = widget.personId ?? widget.clusterID!;
       String? fixedFaceID;
       PersonEntity? personEntity;
-      final mlDataDB = isLocalGalleryMode
-          ? MLDataDB.localGalleryInstance
-          : MLDataDB.instance;
+      final mlDataDB = MLDataDB.people;
       if (isPerson && !isLocalGalleryMode) {
         personEntity =
             PersonService.instance.getCachedPerson(widget.personId!) ??
@@ -355,6 +365,12 @@ class _PersonFaceWidgetState extends State<PersonFaceWidget>
         _personHasContactLink = false;
         _linkedContactUserId = null;
         _personIdentity = null;
+      }
+      if (fixedFaceID == null &&
+          widget.cachedPixelWidth != null &&
+          widget.cachedPixelWidth! <= _portraitPixelWidth) {
+        final portrait = await _workerPortrait();
+        if (portrait != null) return portrait;
       }
       final tryInMemoryCachedCrop = checkInMemoryCachedCropForPersonOrClusterID(
         personOrClusterId,

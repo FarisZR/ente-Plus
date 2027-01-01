@@ -1,0 +1,679 @@
+[
+ {
+  "group": "memories",
+  "name": "NOSTALGIA",
+  "text": "Photo of a precious and nostalgic memory radiating warmth, vibrant energy, or quiet beauty — alive with color, light, or emotion"
+ },
+ {
+  "group": "memories",
+  "name": "SCREENSHOT",
+  "text": "phone screenshot",
+  "minus": [
+   "a photo",
+   "a photo taken with a camera",
+   "a photograph of a real scene",
+   "a camera photo of people, places or things"
+  ],
+  "ente": 0.1,
+  "worker": 0.017
+ },
+ {
+  "group": "memories",
+  "name": "Sunrise",
+  "text": "Photo of an absolutely stunning sunrise or sunset",
+  "ente": 0.225,
+  "worker": 0.09
+ },
+ {
+  "group": "memories",
+  "name": "Mountains",
+  "text": "Photo of a beautiful mountain range",
+  "ente": 0.225,
+  "worker": 0.105
+ },
+ {
+  "group": "memories",
+  "name": "Greenery",
+  "text": "Photo of lush greenery",
+  "ente": 0.225,
+  "worker": 0.092
+ },
+ {
+  "group": "memories",
+  "name": "Beach",
+  "text": "Photo of a beautiful beach",
+  "ente": 0.225,
+  "worker": 0.099
+ },
+ {
+  "group": "memories",
+  "name": "City",
+  "text": "Beautiful photo showing a metropolitan city",
+  "ente": 0.225,
+  "worker": 0.113
+ },
+ {
+  "group": "memories",
+  "name": "Moon",
+  "text": "Photo of a beautiful moon",
+  "ente": 0.225,
+  "worker": 0.091
+ },
+ {
+  "group": "memories",
+  "name": "OnTheRoad",
+  "text": "Photo of a nostalgic road trip",
+  "ente": 0.225,
+  "worker": 0.096
+ },
+ {
+  "group": "memories",
+  "name": "Food",
+  "text": "Photo of delicious looking food",
+  "ente": 0.225,
+  "worker": 0.099
+ },
+ {
+  "group": "memories",
+  "name": "Pets",
+  "text": "Photo of cute pets",
+  "ente": 0.225,
+  "worker": 0.095
+ },
+ {
+  "group": "memories",
+  "name": "Festivities",
+  "text": "Photo capturing a joyful celebration or festival",
+  "ente": 0.225,
+  "worker": 0.097
+ },
+ {
+  "group": "memories",
+  "name": "SnowAdventures",
+  "text": "Photo of a cozy winter adventure in the snow",
+  "ente": 0.225,
+  "worker": 0.093
+ },
+ {
+  "group": "memories",
+  "name": "Waterfalls",
+  "text": "Photo of a majestic waterfall cascading through nature",
+  "ente": 0.225,
+  "worker": 0.084
+ },
+ {
+  "group": "memories",
+  "name": "Wildlife",
+  "text": "Photo of a magnificent wild animal in its natural habitat",
+  "ente": 0.225,
+  "worker": 0.106
+ },
+ {
+  "group": "memories",
+  "name": "Flowers",
+  "text": "Photo of vibrant blooming flowers in a garden",
+  "ente": 0.225,
+  "worker": 0.102
+ },
+ {
+  "group": "memories",
+  "name": "NightLights",
+  "text": "Photo of dazzling city lights glowing at night",
+  "ente": 0.225,
+  "worker": 0.098
+ },
+ {
+  "group": "memories",
+  "name": "Architecture",
+  "text": "Photo showcasing striking architectural design or landmark",
+  "ente": 0.225,
+  "worker": 0.109
+ },
+ {
+  "group": "memories",
+  "name": "AutumnColors",
+  "text": "Photo of trees glowing with vibrant autumn colors",
+  "ente": 0.225,
+  "worker": 0.096
+ },
+ {
+  "group": "memories",
+  "name": "DesertDreams",
+  "text": "Photo of sweeping desert dunes under golden light",
+  "ente": 0.225,
+  "worker": 0.083
+ },
+ {
+  "group": "memories",
+  "name": "Stargazing",
+  "text": "Photo of a brilliant night sky filled with stars or the Milky Way",
+  "ente": 0.225,
+  "worker": 0.108
+ },
+ {
+  "group": "memories",
+  "name": "Lakeside",
+  "text": "Photo of a serene lake reflecting the surrounding landscape",
+  "ente": 0.225,
+  "worker": 0.101
+ },
+ {
+  "group": "memories",
+  "name": "RainyDays",
+  "text": "Photo capturing the cozy mood of a rainy day",
+  "ente": 0.225,
+  "worker": 0.08
+ },
+ {
+  "group": "memories",
+  "name": "SportsAction",
+  "text": "Photo of thrilling sports action frozen in motion",
+  "ente": 0.225,
+  "worker": 0.099
+ },
+ {
+  "group": "memories",
+  "name": "StreetArt",
+  "text": "Photo showcasing vibrant street art or graffiti murals",
+  "ente": 0.225,
+  "worker": 0.094
+ },
+ {
+  "group": "memories",
+  "name": "FamilyMoments",
+  "text": "Photo capturing heartwarming moments with family",
+  "ente": 0.225,
+  "worker": 0.1
+ },
+ {
+  "group": "memories",
+  "name": "Fireworks",
+  "text": "Photo of dazzling fireworks bursting in the sky",
+  "ente": 0.225,
+  "worker": 0.089
+ },
+ {
+  "group": "memories",
+  "name": "HistoricSites",
+  "text": "Photo of an awe-inspiring historical monument or landmark",
+  "ente": 0.225,
+  "worker": 0.101
+ },
+ {
+  "group": "memories",
+  "name": "TropicalParadise",
+  "text": "Photo of a dreamy tropical paradise with turquoise water and palm trees",
+  "ente": 0.225,
+  "worker": 0.092
+ },
+ {
+  "group": "memories",
+  "name": "ForestTrails",
+  "text": "Photo of a peaceful forest trail bathed in soft light",
+  "ente": 0.225,
+  "worker": 0.082
+ },
+ {
+  "group": "memories",
+  "name": "CitySunsets",
+  "text": "Photo of a vibrant sunset casting colors over a city skyline",
+  "ente": 0.225,
+  "worker": 0.101
+ },
+ {
+  "group": "memories",
+  "name": "ColorfulMarkets",
+  "text": "Photo of a bustling market overflowing with colorful stalls",
+  "ente": 0.225,
+  "worker": 0.1
+ },
+ {
+  "group": "memories",
+  "name": "CozyCafes",
+  "text": "Photo of a cozy cafe scene with warm ambience",
+  "ente": 0.225,
+  "worker": 0.096
+ },
+ {
+  "group": "memories",
+  "name": "VintageVibes",
+  "text": "Photo with a charming vintage aesthetic or retro details",
+  "ente": 0.225,
+  "worker": 0.102
+ },
+ {
+  "group": "memories",
+  "name": "AerialViews",
+  "text": "Photo captured from above showing sweeping aerial views",
+  "ente": 0.225,
+  "worker": 0.115
+ },
+ {
+  "group": "memories",
+  "name": "ArtisticPortraits",
+  "text": "Photo of an expressive artistic portrait",
+  "ente": 0.225,
+  "worker": 0.098
+ },
+ {
+  "group": "memories",
+  "name": "StreetFood",
+  "text": "Photo of mouthwatering street food being prepared or served",
+  "ente": 0.225,
+  "worker": 0.09
+ },
+ {
+  "group": "memories",
+  "name": "RiverCruises",
+  "text": "Photo of a scenic river cruise or boat drifting along the water",
+  "ente": 0.225,
+  "worker": 0.097
+ },
+ {
+  "group": "memories",
+  "name": "PlayfulKids",
+  "text": "Photo capturing joyful kids playing and laughing",
+  "ente": 0.225,
+  "worker": 0.097
+ },
+ {
+  "group": "memories",
+  "name": "CoastalCliffs",
+  "text": "Photo of dramatic coastal cliffs meeting the sea",
+  "ente": 0.225,
+  "worker": 0.099
+ },
+ {
+  "group": "memories",
+  "name": "CandidLaughter",
+  "text": "Photo capturing candid laughter, joy, and shared smiles",
+  "ente": 0.225,
+  "worker": 0.101
+ },
+ {
+  "group": "memories",
+  "name": "GroupSelfies",
+  "text": "Photo of friends or family gathered for a fun group selfie",
+  "ente": 0.225,
+  "worker": 0.097
+ },
+ {
+  "group": "memories",
+  "name": "BirthdayJoy",
+  "text": "Photo of a birthday celebration with cake, candles, and happy faces",
+  "ente": 0.225,
+  "worker": 0.095
+ },
+ {
+  "group": "memories",
+  "name": "WeddingMoments",
+  "text": "Photo capturing a wedding moment full of love, celebration, and togetherness",
+  "ente": 0.225,
+  "worker": 0.098
+ },
+ {
+  "group": "memories",
+  "name": "GoldenHourPortraits",
+  "text": "Photo of a beautiful portrait taken in warm golden hour light",
+  "ente": 0.225,
+  "worker": 0.1
+ },
+ {
+  "group": "memories",
+  "name": "ConcertNights",
+  "text": "Photo of a live concert, music performance, or crowd under stage lights",
+  "ente": 0.225,
+  "worker": 0.097
+ },
+ {
+  "group": "memories",
+  "name": "PoolDays",
+  "text": "Photo of a fun summer day at the pool with splashes and sunshine",
+  "ente": 0.225,
+  "worker": 0.086
+ },
+ {
+  "group": "memories",
+  "name": "PicnicDays",
+  "text": "Photo of a relaxed picnic outdoors with food, blankets, and loved ones",
+  "ente": 0.225,
+  "worker": 0.086
+ },
+ {
+  "group": "memories",
+  "name": "CampingMoments",
+  "text": "Photo of a camping trip with tents, campfires, or cozy outdoor moments",
+  "ente": 0.225,
+  "worker": 0.096
+ },
+ {
+  "group": "memories",
+  "name": "BabySmiles",
+  "text": "Photo capturing a baby smiling, laughing, or sharing a tender family moment",
+  "ente": 0.225,
+  "worker": 0.092
+ },
+ {
+  "group": "memories",
+  "name": "Admiring",
+  "text": "Photo of two people admiring or looking at each other in a loving but non-intimate and non-physical way",
+  "ente": 0.2,
+  "worker": 0.077
+ },
+ {
+  "group": "memories",
+  "name": "Embracing",
+  "text": "Photo of people hugging or embracing each other lovingly, without inappropriately kissing or other intimate actions",
+  "ente": 0.2,
+  "worker": 0.077
+ },
+ {
+  "group": "memories",
+  "name": "Party",
+  "text": "Photo of people celebrating together",
+  "ente": 0.2,
+  "worker": 0.078
+ },
+ {
+  "group": "memories",
+  "name": "Hiking",
+  "text": "Photo of people hiking or walking together in nature",
+  "ente": 0.2,
+  "worker": 0.051
+ },
+ {
+  "group": "memories",
+  "name": "Feast",
+  "text": "Photo of people having a big feast together",
+  "ente": 0.2,
+  "worker": 0.058
+ },
+ {
+  "group": "memories",
+  "name": "Selfies",
+  "text": "Happy and nostalgic selfie with people, clearly taken from the front camera of a phone",
+  "ente": 0.2,
+  "worker": 0.098
+ },
+ {
+  "group": "memories",
+  "name": "Posing",
+  "text": "Photo of people posing together in a funny manner for the camera",
+  "ente": 0.2,
+  "worker": 0.083
+ },
+ {
+  "group": "memories",
+  "name": "Background",
+  "text": "Photo of people with an absolutely stunning or interesting background",
+  "ente": 0.2,
+  "worker": 0.096
+ },
+ {
+  "group": "memories",
+  "name": "Sports",
+  "text": "Photo of people joyfully playing sports together",
+  "ente": 0.2,
+  "worker": 0.065
+ },
+ {
+  "group": "memories",
+  "name": "Roadtrip",
+  "text": "Photo of people on a road trip together",
+  "ente": 0.2,
+  "worker": 0.071
+ },
+ {
+  "group": "rewind",
+  "name": "CherryBomb",
+  "text": "Photo in which deep red is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "TangerinePop",
+  "text": "Photo in which bright orange is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "LemonDrop",
+  "text": "Photo in which sunny yellow is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "Pistachio",
+  "text": "Photo in which green is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "BerryBlue",
+  "text": "Photo in which blue is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "LavenderFizz",
+  "text": "Photo in which purple is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "Bubblegum",
+  "text": "Photo in which pink is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "HotCocoa",
+  "text": "Photo in which brown is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "Marshmallow",
+  "text": "Photo in which white is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "MidnightCola",
+  "text": "Photo in which black is the dominant color"
+ },
+ {
+  "group": "rewind",
+  "name": "GoldenHour",
+  "text": "Photo taken at golden hour, bathed in warm low sunlight",
+  "ente": 0.2,
+  "worker": 0.094
+ },
+ {
+  "group": "rewind",
+  "name": "Pets",
+  "text": "Photo of cute pets",
+  "ente": 0.18,
+  "worker": 0.071
+ },
+ {
+  "group": "rewind",
+  "name": "Food",
+  "text": "Photo of delicious looking food",
+  "ente": 0.2,
+  "worker": 0.075
+ },
+ {
+  "group": "rewind",
+  "name": "Plants",
+  "text": "Photo of houseplants, potted plants or a garden",
+  "ente": 0.18,
+  "worker": 0.074
+ },
+ {
+  "group": "rewind",
+  "name": "Architecture",
+  "text": "Photo showcasing striking architectural design or landmark",
+  "ente": 0.19,
+  "worker": 0.101
+ },
+ {
+  "group": "rewind",
+  "name": "Indoors",
+  "text": "Photo taken indoors, inside a room",
+  "ente": 0.2,
+  "worker": 0.109
+ },
+ {
+  "group": "rewind",
+  "name": "Outdoors",
+  "text": "Photo taken outdoors, in the open air",
+  "ente": 0.2,
+  "worker": 0.088
+ },
+ {
+  "group": "rewind",
+  "name": "SportsAction",
+  "text": "Photo of thrilling sports action frozen in motion",
+  "ente": 0.2,
+  "worker": 0.086
+ },
+ {
+  "group": "rewind",
+  "name": "Concerts",
+  "text": "Photo of a live concert, music performance, or crowd under stage lights",
+  "ente": 0.2,
+  "worker": 0.086
+ },
+ {
+  "group": "rewind",
+  "name": "Parties",
+  "text": "Photo of people celebrating together",
+  "ente": 0.23,
+  "worker": 0.088
+ },
+ {
+  "group": "rewind",
+  "name": "Festivities",
+  "text": "Photo capturing a joyful celebration or festival",
+  "ente": 0.215,
+  "worker": 0.09
+ },
+ {
+  "group": "rewind",
+  "name": "Outfits",
+  "text": "Mirror selfie showing off an outfit",
+  "ente": 0.25,
+  "worker": 0.099
+ },
+ {
+  "group": "rewind",
+  "name": "Artwork",
+  "text": "Photo of paintings, sculptures or artwork in a museum or gallery",
+  "ente": 0.2,
+  "worker": 0.081
+ },
+ {
+  "group": "discover",
+  "name": "Identity",
+  "text": "identity documents and cards",
+  "ente": 0.2,
+  "worker": 0.069
+ },
+ {
+  "group": "discover",
+  "name": "Screenshots",
+  "text": "screenshots",
+  "ente": 0.18,
+  "worker": 0.104
+ },
+ {
+  "group": "discover",
+  "name": "QR Codes",
+  "text": "image containing a black and white QR code",
+  "ente": 0.2,
+  "worker": 0.058
+ },
+ {
+  "group": "discover",
+  "name": "Receipts",
+  "text": "receipts, bills and invoices",
+  "ente": 0.2,
+  "worker": 0.068
+ },
+ {
+  "group": "discover",
+  "name": "Notes",
+  "text": "screenshots of digital notes, photos of notebook and whiteboards",
+  "ente": 0.2,
+  "worker": 0.074
+ },
+ {
+  "group": "discover",
+  "name": "Memes",
+  "text": "memes",
+  "ente": 0.18,
+  "worker": 0.067
+ },
+ {
+  "group": "discover",
+  "name": "Visiting Cards",
+  "text": "business card",
+  "ente": 0.2,
+  "worker": 0.067
+ },
+ {
+  "group": "discover",
+  "name": "Babies",
+  "text": "photo of toddler",
+  "ente": 0.2,
+  "worker": 0.086
+ },
+ {
+  "group": "discover",
+  "name": "Pets",
+  "text": "photos of pets",
+  "ente": 0.2,
+  "worker": 0.084
+ },
+ {
+  "group": "discover",
+  "name": "Selfies",
+  "text": "selfie",
+  "ente": 0.18,
+  "worker": 0.088
+ },
+ {
+  "group": "discover",
+  "name": "Wallpapers",
+  "text": "high resolution hd wallpaper",
+  "ente": 0.18,
+  "worker": 0.044
+ },
+ {
+  "group": "discover",
+  "name": "Food",
+  "text": "photo of food",
+  "ente": 0.2,
+  "worker": 0.08
+ },
+ {
+  "group": "discover",
+  "name": "Celebrations",
+  "text": "celebration with friends",
+  "ente": 0.2,
+  "worker": 0.079
+ },
+ {
+  "group": "discover",
+  "name": "Sunset",
+  "text": "photo of setting sun",
+  "ente": 0.2,
+  "worker": 0.071
+ },
+ {
+  "group": "discover",
+  "name": "Hills",
+  "text": "photo of mountains or hills",
+  "ente": 0.2,
+  "worker": 0.083
+ },
+ {
+  "group": "discover",
+  "name": "Greenery",
+  "text": "outdoor photo of trees, leaves, flowers",
+  "ente": 0.2,
+  "worker": 0.084
+ }
+]

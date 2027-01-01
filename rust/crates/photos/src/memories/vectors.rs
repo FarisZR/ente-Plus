@@ -1,7 +1,13 @@
 use super::input::ClipVectors;
+use super::text_embeddings::TextEmbedding;
 use crate::ml_store::{Index, MlStore, Result, SearchParams};
+use crate::scenes::Feature;
 
 impl ClipVectors for MlStore {
+    fn theme(&self, text: &TextEmbedding) -> TextEmbedding {
+        MlStore::theme(self, Feature::Memories, text)
+    }
+
     fn matches(&self, query: &[f32], min_similarity: f32) -> Result<Vec<(i64, f32)>> {
         let params = SearchParams {
             limit: None,
@@ -23,9 +29,15 @@ impl ClipVectors for MlStore {
 
 #[cfg(test)]
 mod tests {
-    use crate::memories::input::ClipVectors;
+    use std::collections::HashMap;
+
+    use crate::memories::input::{ClipVectors, MlInputs, PeopleInputs};
+    use crate::memories::output::{ClipMemoryType, PeopleActivity};
+    use crate::memories::signals::Signals;
+    use crate::memories::text_embeddings::{NOSTALGIA, SCREENSHOT};
     use crate::ml_db::{CLIP_EMBEDDING_DIMENSIONS, ClipEmbedding};
     use crate::ml_store::MlStore;
+    use crate::scenes::{Feature, example};
 
     fn clip(file_id: i64, values: [f64; 2]) -> ClipEmbedding {
         let mut embedding = vec![0.0; CLIP_EMBEDDING_DIMENSIONS];
@@ -35,6 +47,44 @@ mod tests {
             embedding,
             version: 1,
         }
+    }
+
+    #[test]
+    fn every_theme_finds_its_photo_in_a_store_of_the_worker() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = MlStore::open(directory.path().join("ente.ml.scenes.db"))
+            .unwrap()
+            .with_worker_scenes();
+        let themes: Vec<_> = [&NOSTALGIA, &SCREENSHOT]
+            .into_iter()
+            .chain(ClipMemoryType::ALL.map(ClipMemoryType::embedding))
+            .chain(PeopleActivity::ALL.map(PeopleActivity::embedding))
+            .collect();
+        let photos: Vec<_> = themes
+            .iter()
+            .zip(1..)
+            .map(|(theme, file_id)| ClipEmbedding {
+                file_id,
+                embedding: example(Feature::Memories, theme)
+                    .into_iter()
+                    .map(f64::from)
+                    .collect(),
+                version: 1,
+            })
+            .collect();
+        store.put_clip(&photos).unwrap();
+        store.fill_clip_index(false).unwrap();
+        let ml = MlInputs {
+            clip: &store,
+            face_weights: HashMap::new(),
+            people: PeopleInputs::default(),
+        };
+        let signals = Signals::load(&ml).unwrap();
+        for (theme, photo) in themes.iter().zip(&photos) {
+            let found = signals.matches(theme, 0.225).unwrap();
+            assert_eq!(found.first().map(|&(id, _)| id), Some(photo.file_id));
+        }
+        assert!(signals.screenshots().unwrap().contains(&2));
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub use categories::{CATEGORIES, Category};
 use text_embeddings::{QUERY_EMBEDDINGS, TextEmbedding};
 
 use crate::ml_store::{ClipQuery, FillState, Index, MlStore, Result, SearchParams};
+use crate::scenes::Feature;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DiscoverQuery {
@@ -16,7 +17,7 @@ pub fn matches(store: &MlStore, queries: &[DiscoverQuery]) -> Result<Vec<Vec<i64
     let (positions, clip_queries): (Vec<usize>, Vec<ClipQuery>) = queries
         .iter()
         .enumerate()
-        .filter_map(|(position, query)| Some((position, clip_query(query)?)))
+        .filter_map(|(position, query)| Some((position, clip_query(store, query)?)))
         .unzip();
     let found = match index_matches(store, &clip_queries) {
         Ok(Some(found)) => found,
@@ -34,19 +35,23 @@ pub fn matches(store: &MlStore, queries: &[DiscoverQuery]) -> Result<Vec<Vec<i64
 }
 
 pub fn text_embedding(query: &str) -> Option<Vec<f32>> {
+    built_in(query).map(unit)
+}
+
+fn built_in(query: &str) -> Option<&'static TextEmbedding> {
     QUERY_EMBEDDINGS
         .iter()
         .find(|(text, _)| *text == query)
-        .map(|(_, embedding)| unit(embedding))
+        .map(|(_, embedding)| embedding)
 }
 
-fn clip_query(query: &DiscoverQuery) -> Option<ClipQuery> {
-    let Some(embedding) = text_embedding(&query.query) else {
+fn clip_query(store: &MlStore, query: &DiscoverQuery) -> Option<ClipQuery> {
+    let Some(embedding) = built_in(&query.query) else {
         log::warn!("no Discover text embedding for {:?}", query.query);
         return None;
     };
     Some(ClipQuery {
-        embedding,
+        embedding: unit(&store.theme(Feature::Discover, embedding)),
         minimum_similarity: query.minimum_similarity,
     })
 }
@@ -108,6 +113,7 @@ mod tests {
     use super::{DiscoverQuery, matches, unit};
     use crate::ml_db::ClipEmbedding;
     use crate::ml_store::{Index, MlStore};
+    use crate::scenes::{Feature, example};
 
     fn query(text: &str, minimum_similarity: f64) -> DiscoverQuery {
         DiscoverQuery {
@@ -188,6 +194,25 @@ mod tests {
         assert_eq!(scanned[2], [3, 2]);
         assert_eq!(scanned[3], [3, 2, 1]);
         assert_eq!(indexed, scanned);
+    }
+
+    #[test]
+    fn every_prompt_finds_its_photo_in_a_store_of_the_worker() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = open(directory.path()).with_worker_scenes();
+        let prompts: Vec<_> = QUERY_EMBEDDINGS.iter().zip(1..).collect();
+        let photos: Vec<_> = prompts
+            .iter()
+            .map(|((_, text), id)| clip(*id, example(Feature::Discover, text)))
+            .collect();
+        store.put_clip(&photos).unwrap();
+        let queries: Vec<_> = prompts
+            .iter()
+            .map(|((text, _), _)| query(text, 0.2))
+            .collect();
+        for (found, (_, id)) in matches(&store, &queries).unwrap().iter().zip(&prompts) {
+            assert_eq!(found.first(), Some(id));
+        }
     }
 
     #[test]

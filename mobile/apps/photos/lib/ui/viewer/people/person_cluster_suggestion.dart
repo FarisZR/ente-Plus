@@ -48,7 +48,7 @@ class _PersonClustersState extends State<PersonReviewClusterSuggestion> {
   List<SuggestionUserFeedback> pastUserFeedback = [];
   List<ClusterSuggestion> allSuggestions = [];
   late final Logger _logger = Logger('_PersonClustersState');
-  late final mlDataDB = MLDataDB.instance;
+  MLDataDB get mlDataDB => MLDataDB.people;
 
   late Future<List<ClusterSuggestion>> futureClusterSuggestions;
   StreamSubscription<PeopleChangedEvent>? _peopleChangedEvent;

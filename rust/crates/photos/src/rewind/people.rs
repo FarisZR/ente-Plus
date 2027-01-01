@@ -7,6 +7,7 @@ use super::input::{RewindPerson, RewindRequest};
 use super::library::{Library, YearFile};
 use crate::ml_db::try_file_id_from_face_id;
 use crate::ml_store::MlStore;
+use crate::recognized::RecognizedFace;
 
 pub(super) struct People {
     hidden_file_ids: HashSet<i64>,
@@ -51,10 +52,21 @@ impl People {
         store: &MlStore,
     ) -> Result<Self> {
         let db = store.db();
+        let recognized = request.recognized_faces.as_deref();
         let mut faces = HashMap::new();
         let mut face_counts = HashMap::new();
+        let is_eligible = |file_id| library.get(file_id).is_some_and(YearFile::is_eligible);
+        for (file_id, face) in recognized
+            .into_iter()
+            .flatten()
+            .filter_map(|face| Some((face.file_id()?, face)))
+            .filter(|&(file_id, _)| is_eligible(file_id))
+        {
+            face_counts.insert(file_id, face.faces_in_photo);
+            faces.insert(face.face_id.clone(), Face::recognized(file_id, face));
+        }
         db.for_each_face_without_embedding(
-            |file_id| library.get(file_id).is_some_and(YearFile::is_eligible),
+            |file_id| recognized.is_none() && is_eligible(file_id),
             |face| {
                 *face_counts.entry(face.file_id).or_insert(0) += 1;
                 let area = face_area(&face.detection_json);
@@ -79,16 +91,15 @@ impl People {
             .iter()
             .map(|file| (file.id, file.local_time))
             .collect();
-        let cluster_people = db.get_cluster_id_to_person_id()?;
         let mut hidden_file_ids = HashSet::new();
         let mut named_face_counts = HashMap::new();
         let mut persons: HashMap<String, Entity> = HashMap::new();
         let mut clusters: HashMap<String, Entity> = HashMap::new();
-        db.for_each_cluster_face_id(|cluster_id, face_id| {
+        let mut add = |cluster_id: String, person_id: Option<&String>, face_id: String| {
             let Some(file_id) = try_file_id_from_face_id(&face_id) else {
                 return;
             };
-            let entity = match cluster_people.get(&cluster_id) {
+            let entity = match person_id {
                 None => clusters
                     .entry(cluster_id)
                     .or_insert_with_key(|id| Entity::new(id)),
@@ -114,7 +125,24 @@ impl People {
             if faces.contains_key(&face_id) {
                 entity.face_ids.push(face_id);
             }
-        })?;
+        };
+        if let Some(recognized) = recognized {
+            for face in recognized {
+                let person_id = &face.person_id;
+                let named = people.contains_key(person_id.as_str());
+                add(
+                    person_id.clone(),
+                    named.then_some(person_id),
+                    face.face_id.clone(),
+                );
+            }
+        } else {
+            let cluster_people = db.get_cluster_id_to_person_id()?;
+            db.for_each_cluster_face_id(|cluster_id, face_id| {
+                let person_id = cluster_people.get(&cluster_id);
+                add(cluster_id, person_id, face_id);
+            })?;
+        }
         Ok(Self {
             hidden_file_ids,
             named_face_counts,
@@ -162,6 +190,17 @@ impl People {
             .filter(|face| seen.insert(face.file_id))
             .filter_map(|face| library.get(face.file_id))
             .collect()
+    }
+}
+
+impl Face {
+    fn recognized(file_id: i64, face: &RecognizedFace) -> Self {
+        Self {
+            file_id,
+            score: 1.0,
+            blur: face.blur,
+            area: face.area(),
+        }
     }
 }
 

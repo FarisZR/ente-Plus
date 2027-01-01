@@ -2,8 +2,9 @@ import "dart:async";
 import "dart:convert";
 
 import "package:flutter_test/flutter_test.dart";
+import "package:photos/core/event_bus.dart";
+import "package:photos/events/people_changed_event.dart";
 import "package:photos/gateways/entity/models/type.dart";
-import "package:photos/models/file/file.dart";
 import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
 import "package:photos/services/immich_people_service.dart";
@@ -49,6 +50,10 @@ class _Entities extends Fake implements PeopleEntityStore {
     reads++;
     return rows.where((row) => row.ownerID == owner).toList();
   }
+
+  @override
+  Future<bool> hasProfile(int owner) async =>
+      rows.any((row) => row.ownerID == owner && row.id == "worker");
 
   @override
   Future<void> sync(
@@ -99,146 +104,142 @@ class _Entities extends Fake implements PeopleEntityStore {
 void main() {
   late _Entities entities;
   late int? owner;
-  late Map<int, EnteFile> visible;
+  late int nativeTime;
+  late List<bool> active;
+  late int switches;
+  late List<PeopleEventType> events;
   late ImmichPeopleService service;
 
   setUp(() {
     owner = 42;
+    nativeTime = 0;
+    active = [];
+    switches = 0;
+    events = [];
     entities = _Entities();
-    visible = {
-      for (final id in [1, 2])
-        id: EnteFile()
-          ..uploadedFileID = id
-          ..localDateTime = id * 100,
-    };
     service = ImmichPeopleService(
       entities: () => entities,
       owner: () => owner,
-      visibleFiles: () async => visible,
+      files: () async => const {},
+      nativePeople: () async => const [],
+      nativeSyncTime: () => nativeTime,
+      activate: (_, value) => active.add(value),
+      onSwitch: () => switches++,
     );
-    addTearDown(service.dispose);
+    final subscription = Bus.instance.on<PeopleChangedEvent>().listen(
+      (event) => events.add(event.type),
+    );
+    addTearDown(subscription.cancel);
   });
 
+  Future<List<String>> names() async => [
+    for (final person in (await service.read())!.persons.values) person.name,
+  ];
+
   test(
-    "during upload bursts the current projection can complete without rebuilding open views",
+    "an earlier index is used from the start, without the network",
     () async {
+      await service.init();
+      expect(service.isActive, isFalse);
       entities.seed();
-      var updates = 0;
-      service.addListener(() => updates++);
-      final projection = service.read();
-      service.invalidateFiles(refreshViews: false);
-      expect((await projection)!.people.visible.single.fileIDs, {1, 2});
-      expect(entities.reads, 1);
-      expect(updates, 0);
-      visible.remove(2);
-      service.invalidateFiles();
-      expect(updates, 1);
-      expect((await service.read())!.people.visible.single.fileIDs, {1});
+      await service.init();
+      expect(service.isActive, isTrue);
+      expect(active, [true]);
+      expect(switches, 0);
+      expect(entities.pulls, 0);
     },
   );
 
-  test(
-    "logout invalidates an in-flight page even on the same numeric user ID",
-    () async {
-      entities.hold = Completer<void>();
-      final first = service.sync();
-      service.clearSession();
-      entities.hold!.complete();
-      expect(await first, isFalse);
-      expect(entities.rows, isEmpty);
-      expect(service.cached, isNull);
-      expect(await service.sync(), isTrue);
-      expect(entities.pulls, 2);
-    },
-  );
+  test("the first sync replaces the people found on this device", () async {
+    expect(await service.sync(), isTrue);
+    await pumpEventQueue();
+    expect(active, [true]);
+    expect(switches, 1);
+    expect(events, [PeopleEventType.syncDone]);
+    entities.deleteOnSync = true;
+    expect(await service.sync(force: true), isTrue);
+    expect(await service.read(), isNull);
+    expect(active, [true, false]);
+  });
 
-  test("only known worker IDs can be edited", () async {
-    entities.seed();
+  test("logout stops a running sync, even for the same numeric ID", () async {
+    entities.hold = Completer<void>();
+    final first = service.sync();
+    service.clearSession();
+    entities.hold!.complete();
+    expect(await first, isFalse);
+    expect(entities.rows, isEmpty);
+    expect(service.isActive, isFalse);
+    expect(await service.sync(), isTrue);
+    expect(entities.pulls, 2);
+    owner = 19;
+    expect(service.isActive, isFalse);
+    expect(await service.read(), isNull);
     await expectLater(
-      service.save(42, [
-        ImmichEdit.hide("00000000-0000-4000-8000-000000000099", true),
-      ]),
+      service.save([ImmichEdit.rename(_source, "Sam")]),
       throwsStateError,
     );
     expect(entities.writes, isEmpty);
   });
 
-  test("cold cache reads do not touch the network or create keys", () async {
-    expect(await service.read(), isNull);
-    expect(entities.reads, 1);
-    expect(entities.pulls, 0);
-    owner = null;
-    expect(await service.sync(), isFalse);
-    expect(entities.pulls, 0);
+  test("only known profiles and new people can be edited", () async {
+    const other = "00000000-0000-4000-8000-000000000099";
+    entities.seed();
+    await expectLater(
+      service.save([ImmichEdit.hide(other, true)]),
+      throwsStateError,
+    );
+    expect(entities.writes, isEmpty);
+    await service.save([
+      ImmichEdit.create(other, true),
+      ImmichEdit.include(other, 9, true),
+      ImmichEdit.rename(other, "Bo"),
+    ]);
+    expect(await names(), ["Bo"]);
   });
 
-  test(
-    "coalesces requests, reuses local projection offline and observes tombstones",
-    () async {
-      entities.hold = Completer<void>();
-      final pulls = [service.sync(), service.sync()];
-      entities.hold!.complete();
-      expect(await Future.wait(pulls), [true, true]);
-      expect(entities.pulls, 1);
-      expect(await service.sync(), isTrue);
-      expect(entities.pulls, 1);
-      final local = (await service.read())!;
-      final person = local.people.visible.single;
-      expect(local.filesFor(person).map((file) => file.uploadedFileID), [2, 1]);
-      entities.offline = true;
-      expect(await service.sync(force: true), isFalse);
-      expect(await service.read(), same(local));
-      expect(entities.reads, 1);
-      entities
-        ..offline = false
-        ..deleteOnSync = true;
-      expect(await service.sync(force: true), isTrue);
-      expect(await service.read(), isNull);
-    },
-  );
+  test("syncs once at a time and keeps the people while offline", () async {
+    entities.hold = Completer<void>();
+    final pulls = [service.sync(), service.sync()];
+    entities.hold!.complete();
+    expect(await Future.wait(pulls), [true, true]);
+    expect(entities.pulls, 1);
+    expect(await service.sync(), isTrue);
+    expect(entities.pulls, 1);
+    final local = await service.read();
+    final reads = entities.reads;
+    entities.offline = true;
+    expect(await service.sync(force: true), isFalse);
+    expect(await service.read(), same(local));
+    expect(entities.reads, reads);
+  });
 
-  test(
-    "removing a file or switching user invalidates the displayed directory",
-    () async {
-      entities.seed();
-      expect((await service.read())!.people.visible.single.fileIDs, {1, 2});
-      visible.remove(1);
-      service.invalidateFiles();
-      expect((await service.read())!.people.visible.single.fileIDs, {2});
-      owner = 19;
-      expect(service.cached, isNull);
-      expect(await service.read(), isNull);
-      await expectLater(
-        service.save(42, [ImmichEdit.rename(_source, "Sam")]),
-        throwsStateError,
-      );
-      expect(entities.writes, isEmpty);
-    },
-  );
+  test("a change in Ente's own people is taken over", () async {
+    entities.seed();
+    final before = await service.read();
+    final version = service.version;
+    nativeTime++;
+    expect(service.version, greaterThan(version));
+    expect(await service.read(), isNot(same(before)));
+  });
 
-  test(
-    "partial write remains visible and a retry is independent of the worker snapshot",
-    () async {
-      entities.seed();
-      await service.read();
-      var updates = 0;
-      service.addListener(() => updates++);
-      entities.failAfter = 1;
-      await expectLater(
-        service.save(42, [
-          ImmichEdit.rename(_source, "Sam"),
-          ImmichEdit.exclude(_source, 1, true),
-        ]),
-        throwsStateError,
-      );
-      expect(service.cached!.people.visible.single.name, "Sam");
-      expect(updates, 1);
-      entities.failAfter = null;
-      await service.save(42, [ImmichEdit.exclude(_source, 1, true)]);
-      expect((await service.read())!.people.visible.single.fileIDs, {2});
-      expect(updates, 2);
-      expect(entities.writes.map((e) => e["kind"]), ["edit", "edit"]);
-      expect(entities.rows.first.id, "worker");
-    },
-  );
+  test("what was saved before a failure stays visible", () async {
+    entities
+      ..seed()
+      ..failAfter = 1;
+    final version = service.version;
+    await expectLater(
+      service.save([
+        ImmichEdit.rename(_source, "Sam"),
+        ImmichEdit.exclude(_source, 1, true),
+      ]),
+      throwsStateError,
+    );
+    expect(service.version, greaterThan(version));
+    expect(await names(), ["Sam"]);
+    entities.failAfter = null;
+    await service.save([ImmichEdit.exclude(_source, 1, true)]);
+    expect((await service.read())!.fileToClusters.keys, {2, 3});
+    expect(entities.rows.first.id, "worker");
+  });
 }

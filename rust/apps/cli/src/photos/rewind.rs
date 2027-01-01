@@ -72,6 +72,7 @@ pub async fn report(
         files,
         people: persons,
         me_person_id,
+        recognized_faces: None,
         just_clustered: true,
     };
     let index = match places::open(options.offline).await {

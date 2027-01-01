@@ -10,6 +10,15 @@ impl MlDb {
         )
     }
 
+    pub(crate) fn get_meta_with_prefix(&self, prefix: &str) -> Result<Vec<(String, String)>> {
+        self.read_all(
+            "SELECT substr(key, length(?1) + 1), value FROM ml_store_meta \
+             WHERE substr(key, 1, length(?1)) = ?1",
+            [prefix],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+    }
+
     pub fn set_meta(&self, key: &str, value: &str) -> Result<()> {
         self.execute(
             "INSERT OR REPLACE INTO ml_store_meta (key, value) VALUES (?, ?)",
@@ -49,6 +58,11 @@ mod tests {
         db.delete_meta("missing").unwrap();
         assert_eq!(db.get_meta("clip.cursor").unwrap(), None);
         assert_eq!(db.get_meta("clip.fill").unwrap().as_deref(), Some("filled"));
+        assert_eq!(
+            db.get_meta_with_prefix("clip.").unwrap(),
+            [("fill".to_owned(), "filled".to_owned())]
+        );
+        assert!(db.get_meta_with_prefix("lip").unwrap().is_empty());
         db.clear_meta().unwrap();
         assert_eq!(db.get_meta("clip.fill").unwrap(), None);
     }

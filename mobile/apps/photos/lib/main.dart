@@ -44,6 +44,7 @@ import 'package:photos/services/app_lifecycle_service.dart';
 import 'package:photos/services/collections_service.dart';
 import 'package:photos/services/favorites_service.dart';
 import 'package:photos/services/home_widget_service.dart';
+import 'package:photos/services/immich_people_service.dart';
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/machine_learning/ml_run_control.dart";
 import 'package:photos/services/machine_learning/ml_service.dart';
@@ -387,6 +388,7 @@ Future<void> _runMinimally(
                       false),
             )) {
           PersonService.init(entityService, MLDataDB.instance, prefs);
+          await ImmichPeopleService.instance.init();
           _logger.info(
             "[BG TASK] person service initialized for background sync",
           );
@@ -414,6 +416,7 @@ Future<void> _runMinimally(
       } else {
         try {
           PersonService.init(entityService, MLDataDB.instance, prefs);
+          await ImmichPeopleService.instance.init();
           await MLService.instance.init();
           if (shouldStop?.call() ?? false) return;
           final disposition = await MLService.instance.runAllML(
@@ -436,6 +439,7 @@ Future<void> _runMinimally(
     _logger.info("[BG TASK] smart albums sync");
     if (hasGrantedMLConsent && !PersonService.isInitialized) {
       PersonService.init(entityService, MLDataDB.instance, prefs);
+      await ImmichPeopleService.instance.init();
     }
     await smartAlbumsService.syncSmartAlbums();
 
@@ -540,6 +544,7 @@ Future<void> _init(
       if (Configuration.instance.hasConfiguredAccount()) {
         _logger.info("Minor inits for logged in state $tlog");
         PersonService.init(entityService, MLDataDB.instance, preferences);
+        await ImmichPeopleService.instance.init();
         _logger.info("PersonService init for picker startup done $tlog");
         await FavoritesService.instance.initFav();
         _logger.info("FavoritesService init done $tlog");
@@ -565,6 +570,7 @@ Future<void> _init(
     _logger.info("RemoteFileMLService done $tlog");
 
     PersonService.init(entityService, MLDataDB.instance, preferences);
+    await ImmichPeopleService.instance.init();
     _logger.info("SyncService init $tlog");
     await SyncService.instance.init(preferences);
     _isSyncInitialized = true;

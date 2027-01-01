@@ -13,12 +13,17 @@ import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
 
 typedef _Removed = ({String id, int updatedAt});
-typedef _Page = ({List<LocalEntityData> upserts, List<_Removed> removals});
+typedef _Page = ({
+  List<LocalEntityData> upserts,
+  List<LocalEntityData> scenes,
+  List<_Removed> removals,
+});
 
 // The same secretstream helpers as EntityService. Batch the work off the UI
 // thread, including UTF-8 conversion and filtering unrelated historical rows.
 _Page _decryptPage(({List<EntityData> rows, Uint8List? key}) input) {
   final upserts = <LocalEntityData>[];
+  final scenes = <LocalEntityData>[];
   final removals = <_Removed>[];
   if (input.key != null) CryptoUtil.init();
   for (final row in input.rows) {
@@ -35,8 +40,10 @@ _Page _decryptPage(({List<EntityData> rows, Uint8List? key}) input) {
     });
     try {
       final text = utf8.decode(bytes);
-      if (ImmichPeople.supports(jsonDecode(text))) {
-        upserts.add(
+      final data = jsonDecode(text);
+      final isScenes = ImmichPeople.isScenes(data);
+      if (isScenes || ImmichPeople.supports(data)) {
+        (isScenes ? scenes : upserts).add(
           LocalEntityData(
             id: row.id,
             ownerID: row.userID,
@@ -54,7 +61,7 @@ _Page _decryptPage(({List<EntityData> rows, Uint8List? key}) input) {
     // verifies namespace, version, account and type before removing anything.
     removals.add(removal);
   }
-  return (upserts: upserts, removals: removals);
+  return (upserts: upserts, scenes: scenes, removals: removals);
 }
 
 /// Stock Museum's encrypted "person" bucket is shared with older clients.
@@ -83,7 +90,8 @@ class PeopleEntityStore {
   }
 
   static const _type = EntityType.person;
-  static const _pageSize = 500;
+  // A record about scenes takes up to 90 kB.
+  static const _pageSize = 100;
   static const _maxLimit = 5000;
   static const _parallelEdits = 8;
 
@@ -94,6 +102,11 @@ class PeopleEntityStore {
   Future<List<LocalEntityData>> read(int owner) => _db.peopleRows(owner);
 
   Future<bool> hasProfile(int owner) => _db.hasPeopleProfile(owner);
+
+  Future<Map<String, int>> sceneRecords(int owner) => _db.sceneRecords(owner);
+
+  Future<({int updatedAt, String data})?> sceneRecord(int owner, String id) =>
+      _db.sceneRecord(owner, id);
 
   Future<Uint8List> _existingKey(int owner, VoidCallback checkSession) async {
     checkSession();
@@ -175,6 +188,7 @@ class PeopleEntityStore {
         await _db.cachePeoplePage(
           owner,
           upserts: page.upserts,
+          scenes: page.scenes,
           removals: page.removals,
           cursor: (time: since, boundary: boundary),
           checkSession: checkSession,

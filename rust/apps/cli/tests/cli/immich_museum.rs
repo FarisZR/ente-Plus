@@ -28,6 +28,20 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         let png = encode_rgb(&[121; 24 * 36 * 3], 24, 36, EncodedImageFormat::Png)?;
         let metadata =
             json!({"title":"picture.png","fileType":0,"creationTime":1_700_000_000_000_000i64});
+        // Like Ente on a phone, include what others share with this account.
+        let friend =
+            create_account(&origin, &format!("friend-{}@example.org", Uuid::new_v4())).await;
+        let (incoming, incoming_key) = create_album(&origin, &friend, "Incoming", "album").await;
+        share_album(&origin, &friend, &owner, &email, incoming, &incoming_key).await?;
+        let (shared, _) = upload_fixture(
+            &origin,
+            &friend,
+            incoming,
+            &incoming_key,
+            &png,
+            metadata.clone(),
+        )
+        .await;
         let (photo, _) =
             upload_fixture(&origin, &owner, visible, &key, &png, metadata.clone()).await;
         let (private, _) =
@@ -54,6 +68,7 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         set_consent(&origin, &owner, true).await;
         let lib = Uuid::new_v4();
         let asset = Uuid::new_v4();
+        let shared_asset = Uuid::new_v4();
         let source = Uuid::new_v4();
         let _libraries = server
             .mock("GET", "/api/libraries")
@@ -86,15 +101,15 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
             .await;
         let publish_only = home.json(&[args.as_slice(), &["--batch-size", "0"]].concat());
         assert_eq!(publish_only["previews"], 0);
-        assert_eq!(publish_only["remaining"], 2);
+        assert_eq!(publish_only["remaining"], 3);
         // Equal capture times use the larger ID first. The corrupt file is
         // skipped permanently without blocking the next item in the queue.
         let small = home.json(&[args.as_slice(), &["--batch-size", "1"]].concat());
         assert_eq!(small["previews"], 0);
         assert_eq!(small["skipped"], 1);
-        assert_eq!(small["remaining"], 1);
+        assert_eq!(small["remaining"], 2);
         let first = home.json(&args);
-        assert_eq!(first["previews"], 1);
+        assert_eq!(first["previews"], 2);
         assert_eq!(first["pendingJobs"], 3);
         processing.remove_async().await;
         let _quiet = server
@@ -102,7 +117,7 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
             .with_body(json!(queues(0)).to_string())
             .create_async()
             .await;
-        assert_eq!(home.json(&args)["waitingForImmich"], 1);
+        assert_eq!(home.json(&args)["waitingForImmich"], 2);
         assert_eq!(first["skipped"], 1);
         assert!(first["people"].is_null());
         let marker: Value = serde_json::from_slice(&fs::read(root.join(".ente-people.json"))?)?;
@@ -111,10 +126,15 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         assert!(fs::read(&path)?.starts_with(b"\xff\xd8"));
         assert!(!root.join(namespace).join(format!("{private}.jpg")).exists());
         pending.remove_async().await;
-        let matched = json!({"assets":{"items":[{
-            "libraryId":lib, "id":asset,"originalPath":format!("/library/{namespace}/{photo}.jpg"),
-            "isTrashed":false,"isOffline":false,"people":[{"name":"Private name","id":source,"isHidden":false}]
-        }]}});
+        let found = |id: Uuid, file: i64, people: Value| {
+            json!({"libraryId":lib,"id":id,"originalPath":format!("/library/{namespace}/{file}.jpg"),
+                "isTrashed":false,"isOffline":false,"people":people})
+        };
+        let empty = found(shared_asset, shared, json!([]));
+        let matched = json!({"assets":{"items":[
+            found(asset, photo, json!([{"name":"Private name","id":source,"isHidden":false}])),
+            empty,
+        ]}});
         let page = server
             .mock("POST", "/api/search/metadata")
             .with_body(matched.to_string())
@@ -125,14 +145,41 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
             .expect(1)
             .with_body(
                 json!([{"person":{"id":source},"boundingBoxX1":1,"boundingBoxY1":2,
-                "boundingBoxX2":14,"boundingBoxY2":18,"imageWidth":24,"imageHeight":36}])
+                "boundingBoxX2":14,"boundingBoxY2":18,"imageWidth":24,"imageHeight":36},
+                {"person":null,"boundingBoxX1":15,"boundingBoxY1":2,
+                "boundingBoxX2":20,"boundingBoxY2":9,"imageWidth":24,"imageHeight":36}])
                 .to_string(),
             )
             .create_async()
             .await;
-        let second = home.json(&args);
+        let no_face = server
+            .mock("GET", format!("/api/faces?id={shared_asset}").as_str())
+            .expect(1)
+            .with_body("[]")
+            .create_async()
+            .await;
+        // Stands in for the private Immich database. It described one photo.
+        let bin = directory.path().join("bin");
+        fs::create_dir(&bin)?;
+        let psql = bin.join("psql");
+        let vector = json!(vec![1.0; 1152]);
+        fs::write(
+            &psql,
+            format!("#!/bin/sh\n/bin/cat > \"$0.sql\"\necho '{asset}|{vector}'\n"),
+        )?;
+        fs::set_permissions(&psql, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+        let recognize = || -> Value {
+            let mut command = home.command(&[args.as_slice(), &["--scenes", "--json"]].concat());
+            let output = success(command.env("PATH", &bin).output().unwrap());
+            serde_json::from_slice(&output.stdout).unwrap()
+        };
+        let second = recognize();
+        let sql = fs::read_to_string(bin.join("psql.sql"))?;
+        assert!(sql.contains(&asset.to_string()) && sql.contains(&shared_asset.to_string()));
         assert_eq!(second["added"], 0);
         assert_eq!(second["changes"]["created"], 1);
+        assert_eq!(second["scenes"], 1);
+        assert_eq!(second["photoRecords"], 2);
         let recovery = root.join(".people-backup");
         let auto_restore = [
             "photos",
@@ -172,13 +219,34 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         };
         let response = diff().await;
         assert!(!response.to_string().contains("Private name"));
-        let row = &response["diff"][0];
-        let data = blob::decrypt(
-            &b64::decode(row["encryptedData"].as_str().unwrap())?,
-            &Header::try_from_slice(&b64::decode(row["header"].as_str().unwrap())?)?,
-            &people_key,
-        )?;
-        let record: Value = serde_json::from_slice(&data)?;
+        let open = |kind: &str| -> TestResult<Value> {
+            for row in response["diff"].as_array().unwrap() {
+                let data = blob::decrypt(
+                    &b64::decode(row["encryptedData"].as_str().unwrap())?,
+                    &Header::try_from_slice(&b64::decode(row["header"].as_str().unwrap())?)?,
+                    &people_key,
+                )?;
+                let record: Value = serde_json::from_slice(&data)?;
+                if record["kind"] == kind {
+                    return Ok(record);
+                }
+            }
+            Err(format!("no {kind} record").into())
+        };
+        assert_eq!(response["diff"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            open("faces")?,
+            json!({"namespace":"ente-plus.index","v":1,"kind":"faces","libraryId":namespace,
+                "faces":[[photo, [62500, 5556, 83333, 25000], 0, 2, 0]],"noFaces":[shared]})
+        );
+        let code = ente_photos::scenes::encode(&[1.0; 1152]).unwrap();
+        let code = b64::encode(&code.map(|value| value.to_le_bytes()[0]));
+        assert_eq!(
+            open("scenes")?,
+            json!({"namespace":"ente-plus.index","v":1,"kind":"scenes","libraryId":namespace,
+                "model":ente_photos::scenes::MODEL,"fileIDs":[photo],"vectors":code})
+        );
+        let record = open("person")?;
         assert_eq!(record["namespace"], "ente-plus.people");
         assert_eq!(record["libraryId"], namespace);
         assert_eq!(record["sourceId"], source.to_string());
@@ -186,6 +254,10 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         assert_eq!(record["name"], "Private name");
         assert_eq!(record["fileIDs"], json!([photo]));
         assert_eq!(record["avatarFileID"], photo);
+        assert_eq!(
+            record["faces"],
+            json!([[photo, [4167, 5556, 58333, 50000], 0, 2, 0]])
+        );
         assert!(b64::decode(record["avatar"].as_str().unwrap())?.starts_with(b"\xff\xd8"));
         let edited = blob::encrypt_json(
             &json!({"namespace":"ente-plus.people","v":1,"kind":"edit","sourceId":source,"name":"Edited"}),
@@ -257,15 +329,26 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
         fs::write(&checkpoint, b"corrupt checkpoint")?;
         assert_eq!(home.json(&args)["changes"]["created"], 0);
         assert!(fs::metadata(checkpoint)?.len() > 20);
+        // A published photo is not read again.
+        assert_eq!(recognize()["photoRecords"], 0);
+        assert!(!fs::read_to_string(bin.join("psql.sql"))?.contains(&asset.to_string()));
         face.assert_async().await;
+        no_face.assert_async().await;
         page.remove_async().await;
         let _missing = server
             .mock("POST", "/api/search/metadata")
-            .with_body(json!({"assets":{"items":[]}}).to_string())
+            .with_body(json!({"assets":{"items":[empty]}}).to_string())
             .create_async()
             .await;
         assert_eq!(home.json(&args)["waitingForImmich"], 1);
-        assert_eq!(diff().await["diff"][0]["isDeleted"], false);
+        let kept = diff().await;
+        assert!(
+            kept["diff"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["isDeleted"] == false)
+        );
         set_album_metadata(
             &origin,
             &owner,
@@ -287,11 +370,13 @@ fn syncs_immich_previews_and_encrypted_people_against_museum() -> TestResult {
             .iter()
             .filter(|row| row["isDeleted"] == false)
             .collect();
-        assert_eq!(live.len(), 2);
-        assert_eq!(live[0]["id"], edit["id"]);
-        assert_eq!(live[0]["encryptedData"], edit["encryptedData"]);
-        assert_eq!(live[1]["id"], old["id"]);
-        assert_eq!(live[1]["encryptedData"], old["encryptedData"]);
+        // Without a recognizer the scenes stay as they were published, and
+        // the shared photo is still known to have no faces.
+        assert_eq!(live.len(), 4);
+        assert_eq!(live[1]["id"], edit["id"]);
+        assert_eq!(live[1]["encryptedData"], edit["encryptedData"]);
+        assert_eq!(live[2]["id"], old["id"]);
+        assert_eq!(live[2]["encryptedData"], old["encryptedData"]);
         assert!(failure(&home.run(&restore)).contains("refusing to overwrite"));
         // Simulate recovery after losing only Plus data on this disposable account.
         api(Method::DELETE, &origin, &owner, "/user-entity/entity")

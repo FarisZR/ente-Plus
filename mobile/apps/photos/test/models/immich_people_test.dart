@@ -4,16 +4,15 @@ import "package:flutter_test/flutter_test.dart";
 import "package:photos/gateways/entity/models/type.dart";
 import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
+import "package:photos/models/ml/face/person.dart";
 
 const _a = "00000000-0000-4000-8000-00000000000a";
 const _b = "00000000-0000-4000-8000-00000000000b";
 const _c = "00000000-0000-4000-8000-00000000000c";
 const _d = "00000000-0000-4000-8000-00000000000d";
-const _e = "00000000-0000-4000-8000-00000000000e";
-const _f = "00000000-0000-4000-8000-00000000000f";
 const _absent = "10000000-0000-4000-8000-000000000000";
 
-LocalEntityData row(
+LocalEntityData _row(
   Map<String, Object?> data, {
   int time = 1,
   int owner = 42,
@@ -27,335 +26,464 @@ LocalEntityData row(
   updatedAt: time,
 );
 
-LocalEntityData person(
+List<Object> _face(int fileID, {int left = 0, int count = 1, int part = 0}) => [
+  fileID,
+  [left, 0, left + 1000, 1000],
+  80,
+  count,
+  part,
+];
+
+String _faceID(int fileID, {int left = 0}) =>
+    "${fileID}_${left}_0_${left + 1000}_1000";
+
+LocalEntityData _person(
   String id,
   List<int> files, {
   String name = "",
   int time = 1,
   int? avatarID,
-  String avatar = "AQID",
   Object? suggested,
-}) => row({
+  Object? faces,
+  Object? similar,
+}) => _row({
   "v": 1,
   "namespace": "ente-plus.people",
   "kind": "person",
   "sourceId": id,
   "name": name,
-  "avatar": avatar,
-  "avatarMime": "image/webp",
+  "avatar": "AQID",
+  "avatarMime": "image/jpeg",
   "avatarFileID": ?avatarID,
   "fileIDs": files,
   "suggestedMergeInto": ?suggested,
+  "faces": faces ?? [for (final id in files) _face(id)],
+  "similar": ?similar,
 }, time: time);
 
-LocalEntityData edit(ImmichEdit change, {int time = 2, String? id}) =>
-    row(change.toJson(), time: time, id: id);
+var _time = 1;
+
+LocalEntityData _edit(ImmichEdit change) =>
+    _row(change.toJson(), time: ++_time);
+
+LocalEntityData _native(String id, PersonData person) =>
+    _row(person.toJson(), id: id, type: EntityType.cgroup);
+
+ImmichPeople _resolve(
+  List<LocalEntityData> rows, [
+  List<LocalEntityData> native = const [],
+]) => ImmichPeople.resolve(rows, 42, native: native)!;
+
+Map<String, Set<int>> _groups(ImmichPeople people) => {
+  for (final MapEntry(key: id, value: faces) in people.clusters.entries)
+    ?ImmichPeople.sourceOf(id): faces.map(ImmichPeople.fileIDOf).toSet(),
+};
 
 void main() {
-  test(
-    "wire format uses ordinary person JSON with a namespaced single edit",
-    () {
-      expect(entityTypeFromString("immich"), EntityType.unknown);
-      expect(EntityType.person.isZipped, isFalse);
-      expect(ImmichEdit.rename(_a, " Sam ").toJson(), {
-        "v": 1,
-        "namespace": "ente-plus.people",
-        "kind": "edit",
-        "sourceId": _a,
-        "name": "Sam",
-      });
-      expect(ImmichEdit.merge(_b, null).toJson(), {
-        "v": 1,
-        "namespace": "ente-plus.people",
-        "kind": "edit",
-        "sourceId": _b,
-        "mergeInto": null,
-      });
-      expect(ImmichEdit.exclude(_b, 30, true).toJson(), {
-        "v": 1,
-        "namespace": "ente-plus.people",
-        "kind": "edit",
-        "sourceId": _b,
-        "fileID": 30,
-        "excluded": true,
-      });
-    },
-  );
+  setUp(() => _time = 1);
 
-  test(
-    "restoring a former child's match after a merge edits the correct source",
-    () {
-      final rows = [
-        person(_a, [1]),
-        person(_b, [2]),
-        edit(ImmichEdit.exclude(_b, 2, true)),
-        edit(ImmichEdit.merge(_b, _a), time: 3),
-      ];
-      final before = ImmichPeople.resolve(rows, 42, {1, 2})!;
-      expect(before.visible.single.fileIDs, {1});
-      final target = before.removed.single;
-      expect(target.sourceId, _b);
-      expect(target.excluded, {2});
-      rows.add(edit(ImmichEdit.exclude(target.sourceId, 2, false), time: 4));
-      final after = ImmichPeople.resolve(rows, 42, {1, 2})!;
-      expect(after.visible.single.fileIDs, {1, 2});
-      expect(after.removed, isEmpty);
-    },
-  );
-
-  test("automatic groups respect names, hides and permanent separation", () {
-    final rows = [
-      person(_a, [1]),
-      person(_b, [2], suggested: _a),
-      edit(ImmichEdit.rename(_a, "Alex")),
-    ];
-    ImmichPeople result() => ImmichPeople.resolve(rows, 42, {1, 2, 3})!;
-    final combined = result().visible.single;
-    expect(combined.sourceId, _a);
-    expect(combined.name, "Alex");
-    expect(combined.fileIDs, {1, 2});
-    expect(combined.merged.single.sourceId, _b);
-    rows.add(edit(ImmichEdit.hide(_a, true), time: 3));
-    expect(result().visible, isEmpty);
-    expect(result().hidden.single.fileIDs, {1, 2});
-    rows.add(edit(ImmichEdit.hide(_a, false), time: 4));
-    rows.add(edit(ImmichEdit.merge(_b, null), time: 5));
-    rows.add(person(_b, [2, 3], suggested: _a, time: 6));
-    expect(result().visible.map((p) => p.sourceId), [_a, _b]);
-    expect(result().visible.last.fileIDs, {2, 3});
-  });
-
-  test("manual merge history on either end protects the source forever", () {
-    final rows = [
-      person(_a, [1], suggested: _f),
-      person(_b, [2], suggested: _f),
-      person(_c, [3], suggested: _f),
-      person(_d, [4], suggested: _f),
-      person(_e, [5], suggested: _f),
-      person(_f, [6]),
-      edit(ImmichEdit.merge(_a, _b)),
-      edit(ImmichEdit.merge(_a, null), time: 3),
-      edit(ImmichEdit.merge(_c, _absent)),
-      edit(ImmichEdit.rename(_d, "Pat")),
-      edit(ImmichEdit.hide(_e, true)),
-    ];
-    final people = ImmichPeople.resolve(rows, 42, {1, 2, 3, 4, 5, 6})!;
-    expect(people.visible.map((p) => p.sourceId), [_d, _a, _b, _c, _f]);
-    expect(people.hidden.single.sourceId, _e);
-    expect(people.visible.every((p) => p.fileIDs.length == 1), isTrue);
-  });
-
-  test(
-    "suggestions follow manual roots and reject raw and sibling overlaps",
-    () {
-      final rows = [
-        person(_f, [6, 90]),
-        person(_e, [5, 91]),
-        edit(ImmichEdit.merge(_e, _f)),
-        person(_a, [1, 9], suggested: _e),
-        person(_b, [2, 9], suggested: _f),
-        person(_c, [3, 90], suggested: _e),
-        person(_d, [4, 91], suggested: _f),
-      ];
-      for (final input in [rows, rows.reversed.toList()]) {
-        final people = ImmichPeople.resolve(input, 42, {1, 2, 3, 4, 5, 6})!;
-        expect(people.visible.map((p) => p.sourceId), [_f, _b, _c, _d]);
-        expect(people.visible.first.fileIDs, {1, 5, 6});
-        expect(people.visible.first.merged.map((p) => p.sourceId).toSet(), {
-          _a,
-          _e,
-        });
-      }
-    },
-  );
-
-  test(
-    "suggestions cannot form cycles or chains, malformed fields are inert",
-    () {
-      final people = ImmichPeople.resolve(
-        [
-          person(_a, [1], suggested: _b),
-          person(_b, [2], suggested: _c),
-          person(_c, [3], suggested: 42),
-          person(_d, [4], suggested: _e),
-          person(_e, [5], suggested: _d),
-          person(_f, [6], suggested: _f),
-          person(_absent, [7], suggested: "not-a-uuid"),
-        ],
-        42,
-        {1, 2, 3, 4, 5, 6, 7},
-      )!;
-      expect(people.visible.map((p) => p.sourceId), [
-        _c,
-        _a,
-        _d,
-        _e,
-        _f,
-        _absent,
-      ]);
-      expect(people.visible.first.fileIDs, {2, 3});
-    },
-  );
-
-  test("Only them matches exactly the selected visible profiles", () {
-    final index = ImmichPeople.resolve(
-      [
-        person(_a, [1, 2, 3, 4, 5, 6]),
-        person(_b, [2, 3]),
-        person(_c, [3]),
-        person(_d, [4]),
-        edit(ImmichEdit.hide(_d, true)),
-        edit(ImmichEdit.exclude(_a, 5, true)),
-      ],
-      42,
-      {1, 2, 3, 4, 5},
-    )!;
-    expect(index.forFile(3).map((person) => person.sourceId), [_a, _b, _c]);
-    expect(index.onlyThesePeople({_a}), {1, 4});
-    expect(index.onlyThesePeople({_a, _b}), {2});
-    expect(index.onlyThesePeople({_a, _b, _c}), {3});
-    expect(index.onlyThesePeople({_a, _d}), isEmpty);
-    expect(index.onlyThesePeople({}), isEmpty);
-    expect(index.forFile(5), isEmpty);
-    expect(index.forFile(6), isEmpty);
-  });
-
-  test("foreign, malformed and future rows cannot replace native People", () {
-    final payload = jsonDecode(person(_a, [1]).data) as Map<String, dynamic>;
-    expect(
-      ImmichPeople.resolve(
-        [
-          row(payload, owner: 7),
-          row({...payload}..remove("namespace")),
-          row({...payload, "namespace": "ente-plus.people "}),
-          row({...payload, "namespace": "other"}),
-          row(payload, type: EntityType.cgroup),
-          row({...payload, "v": 2}),
-          row({...payload, "fileIDs": "oops"}),
-          row({...payload, "sourceId": ""}),
-          LocalEntityData(
-            id: "broken",
-            type: EntityType.person,
-            data: "{",
-            ownerID: 42,
-            updatedAt: 1,
-          ),
-          edit(ImmichEdit.rename(_a, "Rob")),
-        ],
-        42,
-        {1},
-      ),
-      isNull,
-    );
-  });
-
-  test("unmarked and future edits cannot rename or hide a Plus profile", () {
-    final ignored = ImmichEdit.hide(_a, true).toJson();
-    final index = ImmichPeople.resolve(
-      [
-        person(_a, [1], name: "Pat"),
-        row({...ignored}..remove("namespace")),
-        row({...ignored, "v": 2}),
-        row({...ignored, "namespace": "ente-plus.people.x"}),
-        row({...ImmichEdit.rename(_a, "Alex").toJson()}..remove("namespace")),
-      ],
-      42,
-      {1},
-    )!;
-    expect(index.visible.single.name, "Pat");
-  });
-
-  test("worker refresh never overwrites user edits, ties use entity ID", () {
-    final people = ImmichPeople.resolve(
-      [
-        person(_a, [2, 3], name: "Original", time: 8),
-        edit(ImmichEdit.rename(_a, ""), id: "z"),
-        edit(ImmichEdit.rename(_a, "Rob"), id: _a),
-        edit(ImmichEdit.hide(_a, false), time: 5),
-        edit(ImmichEdit.hide(_a, true), time: 3),
-        edit(ImmichEdit.exclude(_a, 3, true), time: 6),
-        edit(ImmichEdit.exclude(_a, 3, false), time: 7),
-        person(_a, [1, 2], name: "Original"),
-        row({
-          ...ImmichEdit.rename(_a, "bad").toJson(),
-          "hidden": true,
-        }, time: 99),
-      ],
-      42,
-      {1, 2, 3},
-    )!;
-    expect(people.visible.single.name, isEmpty);
-    expect(people.visible.single.fileIDs, {2, 3});
-  });
-
-  test("resolve chains, cycles, absent targets, self-merges and undo", () {
-    final rows = [
-      for (final (index, id) in [_a, _b, _c, _d, _e, _f].indexed)
-        person(id, [index + 1]),
-      edit(ImmichEdit.merge(_a, _c)),
-      edit(ImmichEdit.merge(_c, _b)),
-      edit(ImmichEdit.merge(_b, _c)),
-      edit(ImmichEdit.merge(_d, _absent)),
-      edit(ImmichEdit.merge(_e, _e)),
-      edit(ImmichEdit.merge(_f, _b)),
-      edit(ImmichEdit.merge(_f, null), time: 3),
-    ];
-    for (final input in [rows, rows.reversed.toList()]) {
-      final result = ImmichPeople.resolve(input, 42, {1, 2, 3, 4, 5, 6})!;
-      expect(result.visible.map((p) => p.sourceId), [_b, _d, _e, _f]);
-      expect(result.visible.first.fileIDs, {1, 2, 3});
+  test("every edit is one change that older versions can skip", () {
+    Map<String, dynamic> envelope(String id) => {
+      "v": 1,
+      "namespace": "ente-plus.people",
+      "kind": "edit",
+      "sourceId": id,
+    };
+    final edits = {
+      ImmichEdit.rename(_a, " Sam "): {"name": "Sam"},
+      ImmichEdit.hide(_a, true): {"hidden": true},
+      ImmichEdit.pin(_a, true): {"pinned": true},
+      ImmichEdit.merge(_a, null): {"mergeInto": null},
+      ImmichEdit.exclude(_a, 3, true): {"fileID": 3, "excluded": true},
+      ImmichEdit.include(_a, 3, true, [0, 0, 9, 9]): {
+        "fileID": 3,
+        "included": true,
+        "face": [0, 0, 9, 9],
+      },
+      ImmichEdit.reject(_a, _b, true): {"notPerson": _b, "rejected": true},
+      ImmichEdit.birthDate(_a, "1990-02-03"): {"birthDate": "1990-02-03"},
+      ImmichEdit.contact(_a, "a@example.org", 7): {
+        "email": "a@example.org",
+        "userID": 7,
+      },
+      ImmichEdit.cover(_a, _faceID(3)): {"avatarFaceID": _faceID(3)},
+      ImmichEdit.hideFromMemories(_a, true): {"hideFromMemories": true},
+      ImmichEdit.create(_a, true): {"created": true},
+      ImmichEdit.split(_a, _b, [_faceID(3)]): {
+        "splitFrom": _b,
+        "faces": [_faceID(3)],
+      },
+    };
+    for (final MapEntry(key: edit, value: change) in edits.entries) {
+      expect(edit.toJson(), {...envelope(_a), ...change});
+      expect(ImmichPeople.supports(edit.toJson()), isTrue, reason: "$change");
+      expect(
+        ImmichPeople.supports({...edit.toJson(), "future": 1}),
+        isFalse,
+        reason: "$change",
+      );
+    }
+    for (final bad in [
+      {"birthDate": "1990-13-40"},
+      {"fileID": 0, "excluded": true},
+      {
+        "fileID": 3,
+        "included": true,
+        "face": [9, 9, 0, 0],
+      },
+      {"mergeInto": "someone"},
+      {
+        "splitFrom": _b,
+        "faces": ["3"],
+      },
+    ]) {
+      expect(ImmichPeople.supports({...envelope(_a), ...bad}), isFalse);
     }
   });
 
-  test(
-    "merge applies both source and root exclusions and skips hidden children",
-    () {
-      final rows = [
-        person(_a, [1, 2, 2, 9], name: "A"),
-        person(_b, [2, 3, 4, 5], name: "B"),
-        person(_c, [6], name: "C"),
-        edit(ImmichEdit.merge(_b, _a)),
-        edit(ImmichEdit.merge(_c, _b)),
-        edit(ImmichEdit.exclude(_b, 2, true)),
-        edit(ImmichEdit.exclude(_b, 3, true)),
-        edit(ImmichEdit.exclude(_a, 4, true)),
-        edit(ImmichEdit.hide(_c, true)),
-      ];
-      final people = ImmichPeople.resolve(rows, 42, {1, 2, 3, 4, 5, 6})!;
-      expect(people.visible.single.name, "A");
-      expect(people.visible.single.fileIDs, {1, 2, 5});
-      expect(people.visible.single.excluded, {4});
-      expect(people.hidden.single.sourceId, _c);
-      rows.add(edit(ImmichEdit.hide(_a, true)));
+  test("foreign, malformed and future rows cannot replace native people", () {
+    final good = jsonDecode(_person(_a, [1]).data) as Map<String, dynamic>;
+    for (final change in [
+      {"namespace": "ente"},
+      {"v": 2},
+      {"v": 1.0},
+      {"kind": "other"},
+      {"sourceId": "x"},
+      {"fileIDs": "1"},
+      {
+        "fileIDs": [0],
+      },
+    ]) {
       expect(
-        ImmichPeople.resolve(rows, 42, {1, 2, 3, 4, 5, 6})!.visible,
-        isEmpty,
+        ImmichPeople.resolve([
+          _row({...good, ...change}),
+        ], 42),
+        isNull,
       );
-    },
-  );
+    }
+    expect(ImmichPeople.resolve([_row(good, owner: 7)], 42), isNull);
+    expect(
+      ImmichPeople.resolve([_row(good, type: EntityType.cgroup)], 42),
+      isNull,
+    );
+    expect(ImmichPeople.resolve([_edit(ImmichEdit.rename(_a, "A"))], 42), null);
+  });
 
-  test("hidden and deleted files cannot supply photos or stale covers", () {
-    final people = ImmichPeople.resolve(
-      [
-        person(_a, [1, 2]),
-        person(_b, [1, 2], avatarID: 2),
-        person(_c, [1, 2], avatarID: 1),
-        person(_d, [1]),
-        person(_e, [2], avatar: "!!"),
-        person(_f, [2]),
-        edit(ImmichEdit.exclude(_f, 2, true)),
+  test("a group becomes a person once it has a name or is ignored", () {
+    final rows = [
+      _person(_a, [1, 2]),
+      _person(_b, [3]),
+    ];
+    var people = _resolve(rows);
+    expect(people.persons, isEmpty);
+    expect(_groups(people), {
+      _a: {1, 2},
+      _b: {3},
+    });
+    expect(people.portraits.keys, {"cluster_$_a", "cluster_$_b"});
+
+    rows
+      ..add(_edit(ImmichEdit.rename(_a, "Alex")))
+      ..add(_edit(ImmichEdit.hide(_b, true)));
+    people = _resolve(rows);
+    expect(people.persons[_a]!.name, "Alex");
+    expect(people.persons[_a]!.isIgnored, isFalse);
+    expect(people.persons[_b]!.isIgnored, isTrue);
+    expect(people.clusterToPerson, {"cluster_$_a": _a, "cluster_$_b": _b});
+    // Ente reads the same people back from the encrypted entity.
+    final stored = PersonData.fromJson(
+      jsonDecode(people.entities[_a]!.data) as Map<String, dynamic>,
+    );
+    expect(stored.name, "Alex");
+    expect(stored.assigned.single.faces, {_faceID(1), _faceID(2)});
+
+    rows
+      ..add(_edit(ImmichEdit.rename(_a, "")))
+      ..add(_edit(ImmichEdit.hide(_b, false)));
+    expect(_resolve(rows).persons, isEmpty);
+  });
+
+  test("merges are visible before and after naming, and can be undone", () {
+    final rows = [
+      _person(_a, [1]),
+      _person(_b, [2]),
+      _person(_c, [3]),
+      _edit(ImmichEdit.merge(_b, _a)),
+      _edit(ImmichEdit.merge(_c, _b)),
+    ];
+    expect(_groups(_resolve(rows)), {
+      _a: {1, 2, 3},
+    });
+    rows.add(_edit(ImmichEdit.rename(_a, "Alex")));
+    final people = _resolve(rows);
+    expect(people.personToClusters[_a], {
+      "cluster_$_a",
+      "cluster_$_b",
+      "cluster_$_c",
+    });
+    // Someone ignored one of them separately, such as on another device.
+    rows.add(_edit(ImmichEdit.hide(_c, true)));
+    expect(_resolve(rows).persons[_c]!.isHidden, isTrue);
+    rows
+      ..add(_edit(ImmichEdit.hide(_c, false)))
+      ..add(_edit(ImmichEdit.merge(_b, null)));
+    final separated = _resolve(rows);
+    expect(separated.personToClusters, {
+      _a: {"cluster_$_a"},
+    });
+    expect(_groups(separated), {
+      _a: {1},
+      _b: {2, 3},
+    });
+  });
+
+  test("merge cycles and missing targets resolve the same everywhere", () {
+    final rows = [
+      for (final (i, id) in [_a, _b, _c, _d].indexed) _person(id, [i + 1]),
+      _edit(ImmichEdit.merge(_a, _b)),
+      _edit(ImmichEdit.merge(_b, _c)),
+      _edit(ImmichEdit.merge(_c, _b)),
+      _edit(ImmichEdit.merge(_d, _absent)),
+    ];
+    final expected = {
+      _b: {1, 2, 3},
+      _d: {4},
+    };
+    expect(_groups(_resolve(rows)), expected);
+    expect(_groups(_resolve(rows.reversed.toList())), expected);
+  });
+
+  test("the worker's own links respect names, ignores and separations", () {
+    final rows = [
+      _person(_a, [1]),
+      _person(_b, [2], suggested: _a),
+      _person(
+        _c,
+        [1, 3],
+        suggested: _a,
+        faces: [_face(1, left: 5000), _face(3)],
+      ),
+    ];
+    expect(_groups(_resolve(rows)), {
+      _a: {1, 2},
+      _c: {1, 3},
+    }, reason: "two faces in one photo are two people");
+    for (final edit in [
+      ImmichEdit.rename(_b, "Bo"),
+      ImmichEdit.hide(_b, true),
+      ImmichEdit.reject(_a, _b, true),
+      ImmichEdit.merge(_b, null),
+    ]) {
+      expect(_resolve([...rows, _edit(edit)]).roots[_b], _b);
+    }
+    // The decision outlives an updated record of the worker.
+    rows
+      ..add(_edit(ImmichEdit.merge(_b, null)))
+      ..add(_person(_b, [2, 5], suggested: _a, time: 50));
+    expect(_resolve(rows).roots[_b], _b);
+  });
+
+  test("a removed face can be found, named and brought back", () {
+    final rows = [
+      _person(_a, [1, 2], name: "Alex"),
+      _edit(ImmichEdit.exclude(_a, 2, true)),
+    ];
+    var people = _resolve(rows);
+    final loose = "cluster_${_faceID(2)}";
+    expect(people.persons[_a]!.assigned.single.faces, {_faceID(1)});
+    expect(people.persons[_a]!.rejectedFaceIDs, [_faceID(2)]);
+    expect(people.faceToCluster[_faceID(2)], loose);
+    expect(ImmichPeople.sourceOf(loose), isNull);
+    expect(ImmichPeople.looseFaceOf(loose)!.fileID, 2);
+
+    rows.add(_edit(ImmichEdit.exclude(_a, 2, false)));
+    people = _resolve(rows);
+    expect(people.persons[_a]!.assigned.single.faces, hasLength(2));
+    expect(people.persons[_a]!.rejectedFaceIDs, isEmpty);
+  });
+
+  test("photos and faces can be added to a person by hand", () {
+    final rows = [
+      _person(_a, [1], name: "Alex"),
+      _row({
+        "namespace": "ente-plus.index",
+        "v": 1,
+        "kind": "faces",
+        "faces": [_face(8, left: 500)],
+        "noFaces": [9],
+      }),
+      _edit(ImmichEdit.include(_a, 9, true)),
+      // The detector has moved the box since.
+      _edit(ImmichEdit.include(_a, 8, true, [600, 0, 1600, 1000])),
+    ];
+    final people = _resolve(rows);
+    final loose = _faceID(8, left: 500);
+    expect(people.persons[_a]!.manuallyAssigned, [9]);
+    expect(people.personToClusters[_a], {"cluster_$_a", "cluster_$loose"});
+    expect(people.isAnalyzed(8), isTrue);
+    expect(people.isAnalyzed(9), isTrue);
+    expect(people.isAnalyzed(10), isFalse);
+
+    rows.add(_edit(ImmichEdit.include(_a, 8, false)));
+    expect(_resolve(rows).personToClusters[_a], {"cluster_$_a"});
+  });
+
+  test("someone the worker has no profile of can be named", () {
+    final people = _resolve([
+      _person(_a, [1]),
+      _edit(ImmichEdit.create(_b, true)),
+      _edit(ImmichEdit.include(_b, 8, true, [0, 0, 1000, 1000])),
+      _edit(ImmichEdit.rename(_b, "Bo")),
+    ]);
+    expect(people.persons[_b]!.name, "Bo");
+    expect(people.persons[_b]!.assigned.single.faces, {_faceID(8)});
+  });
+
+  test("a mixed group can be split and joined again", () {
+    final rows = [
+      _person(_a, [1, 2, 3], name: "Alex"),
+      _edit(ImmichEdit.split(_b, _a, [_faceID(2), _faceID(3)])),
+      _edit(ImmichEdit.split(_c, _b, [_faceID(3)])),
+    ];
+    var people = _resolve(rows);
+    expect(_groups(people), {
+      _a: {1},
+      _b: {2},
+      _c: {3},
+    });
+    expect(people.owners[_faceID(3)], _c);
+    // Later photos of the same people still arrive.
+    rows.add(_person(_a, [1, 2, 3, 4], name: "Alex", time: 90));
+    expect(_groups(_resolve(rows))[_a], {1, 4});
+    rows
+      ..add(_edit(ImmichEdit.merge(_b, _a)))
+      ..add(_edit(ImmichEdit.merge(_c, _a)));
+    people = _resolve(rows);
+    expect(people.persons.keys, [_a]);
+    expect(people.personToClusters[_a], hasLength(3));
+  });
+
+  test("a merged person keeps what was known about either one", () {
+    final people = _resolve([
+      _person(_a, [1], name: "Alex"),
+      _person(_b, [2]),
+      _edit(ImmichEdit.birthDate(_b, "1990-02-03")),
+      _edit(ImmichEdit.contact(_b, "a@example.org", 7)),
+      _edit(ImmichEdit.pin(_b, true)),
+      _edit(ImmichEdit.merge(_b, _a)),
+    ]);
+    final person = people.persons[_a]!;
+    expect(
+      (person.birthDate, person.email, person.userID, person.isPinned),
+      ("1990-02-03", "a@example.org", 7, true),
+    );
+  });
+
+  group("a person who was named in Ente before", () {
+    PersonData native(String name, List<int> files) => PersonData(
+      name: name,
+      birthDate: "1980-05-06",
+      isPinned: true,
+      assigned: [
+        ClusterInfo(
+          id: "cluster_x",
+          faces: {for (final id in files) "${id}_1_1_2_2"},
+        ),
       ],
-      42,
-      {2},
-    )!;
-    final avatars = {for (final p in people.visible) p.sourceId: p.avatar};
-    expect(avatars.keys, [_a, _b, _c, _e]);
-    expect(avatars[_a], isNull);
-    expect(avatars[_b], [1, 2, 3]);
-    expect(avatars[_c], isNull);
-    expect(avatars[_e], isNull);
-    expect(people.removed.single.sourceId, _f);
-    expect(people.removed.single.excluded, {2});
-    expect(people.removed.single.avatar, isNull);
+    );
+
+    test("keeps the name and details if nearly all photos agree", () {
+      final rows = [
+        _person(_a, [1, 2, 3, 4, 5, 6]),
+        _person(_b, [1, 2, 3, 20, 21]),
+      ];
+      final people = _resolve(rows, [
+        _native("ente", native("Alex", [1, 2, 3, 4, 5])),
+      ]);
+      expect(people.persons.keys, [_a]);
+      expect(people.persons[_a]!.birthDate, "1980-05-06");
+      expect(people.personID("ente"), _a);
+      // A choice made for the worker's profile wins.
+      rows
+        ..add(_edit(ImmichEdit.birthDate(_a, null)))
+        ..add(_edit(ImmichEdit.pin(_a, false)));
+      final edited = _resolve(rows, [
+        _native("ente", native("Alex", [1, 2, 3, 4, 5])),
+      ]);
+      expect(edited.persons[_a]!.birthDate, isNull);
+      expect(edited.persons[_a]!.isPinned, isFalse);
+    });
+
+    test("is found by a unique name, but not by a few shared photos", () {
+      final people = _resolve(
+        [
+          _person(_a, [1, 2], name: "Alex"),
+          _person(_b, [3, 4, 5]),
+        ],
+        [
+          _native("alex", native("alex ", [90])),
+          _native("bo", native("Bo", [3, 4, 5])),
+        ],
+      );
+      expect(people.aliases, {"alex": _a});
+      expect(people.persons[_a]!.birthDate, "1980-05-06");
+    });
+  });
+
+  test("the worker asks about groups that look alike", () {
+    final rows = [
+      _person(_a, [1, 2], name: "Alex"),
+      _person(
+        _b,
+        [3, 4, 5],
+        similar: [
+          [_a, 400],
+          [_absent, 100],
+        ],
+      ),
+      _person(
+        _c,
+        [1, 2, 6],
+        similar: [
+          [_a, 300],
+        ],
+      ),
+      _person(
+        _d,
+        [7],
+        similar: [
+          [_a, 200],
+        ],
+      ),
+    ];
+    final people = _resolve(rows);
+    // Together in a photo, or too few photos to tell.
+    expect(people.suggestions, [
+      (personID: _a, clusterID: "cluster_$_b", distance: 0.4),
+    ]);
+    expect(people.distances[_d], {_a: 0.2});
+    rows.add(_edit(ImmichEdit.reject(_a, _b, true)));
+    final rejected = _resolve(rows);
+    expect(rejected.suggestions, isEmpty);
+    expect(rejected.rejections[_a], {"cluster_$_b"});
+  });
+
+  test("a portrait of a removed photo is not shown", () {
+    final rows = [
+      _person(_a, [1, 2], name: "Alex", avatarID: 2),
+    ];
+    expect(_resolve(rows).portraits[_a]!.fileID, 2);
+    rows.add(_edit(ImmichEdit.exclude(_a, 2, true)));
+    expect(_resolve(rows).portraits, isEmpty);
+  });
+
+  test("an earlier worker without faces still groups photos", () {
+    final data = jsonDecode(_person(_a, [1, 2], name: "Alex").data) as Map;
+    final people = _resolve([
+      _row({...data.cast()}..remove("faces")),
+    ]);
+    expect(people.hasFaces, isFalse);
+    expect(people.fileToClusters.keys, {1, 2});
+    expect(people.persons[_a]!.name, "Alex");
   });
 }

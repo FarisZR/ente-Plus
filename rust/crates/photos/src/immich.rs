@@ -3,12 +3,15 @@
 //! assignments in "cgroup", with a different key. Never claim an unmarked row.
 
 mod consolidation;
+mod index;
 mod portability;
 
-pub use consolidation::{Centroid, suggest_merges};
+pub use consolidation::{Centroid, parts, relate};
+pub(crate) use index::Shard;
+pub use index::{Index, LooseFaces, Scenes, Similar};
 pub use portability::{Backup, export, restore};
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use ente_core::{
     Session, b64,
@@ -18,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::people::{self, Error, Result};
+use index::Write;
 
 const ENTITY_TYPE: &str = "person";
 const NAMESPACE: &str = "ente-plus.people";
@@ -41,6 +45,41 @@ pub struct Person {
         skip_serializing_if = "Option::is_none"
     )]
     pub avatar_file_id: Option<i64>,
+    /// Where this person appears, ordered by photo. Stories need this to crop
+    /// faces and to tell portraits from group photos.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<Face>,
+    /// Other profiles which could be the same person, for the questions and
+    /// the sorting in Ente's own screens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub similar: Similar,
+}
+
+/// One face, stored as
+/// `[fileID, [left, top, right, bottom], sharpness, count, part]` to keep
+/// profiles with thousands of photos small.
+#[derive(Clone, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+pub struct Face(
+    /// The photo's file ID.
+    pub i64,
+    /// Edges in units of 1/100000 of the image size.
+    pub [u32; 4],
+    /// The variance of edges in the face. Blurry faces have a low value.
+    pub u32,
+    /// All faces in the photo, including those without a person.
+    pub u32,
+    /// Which part of the profile looks most like this face, largest first. A
+    /// profile made of different people by mistake can be split along these.
+    pub u32,
+);
+
+impl Person {
+    /// The faces already published for a photo, if any.
+    pub fn faces_in(&self, file_id: i64) -> &[Face] {
+        let start = self.faces.partition_point(|face| face.0 < file_id);
+        let len = self.faces[start..].partition_point(|face| face.0 == file_id);
+        &self.faces[start..start + len]
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -54,6 +93,9 @@ struct Checkpoint {
     library_id: String,
     cursor: i64,
     by_entity: BTreeMap<String, Stored<Person>>,
+    // A checkpoint without this field comes from a worker which skipped these
+    // records. Reading it fails on purpose, to replay them.
+    index: BTreeMap<String, Stored<Shard>>,
     // Keep edits for recovery only. They are never candidates for replacement.
     edits: BTreeMap<String, Stored<Value>>,
 }
@@ -101,30 +143,38 @@ impl Checkpoint {
     fn apply(&mut self, page: people::Page) -> Result<bool> {
         let mut changed = page.cursor > self.cursor;
         for id in page.deleted {
-            changed |= self.by_entity.remove(&id).is_some();
-            changed |= self.edits.remove(&id).is_some();
+            changed |= self.forget(&id);
         }
         for row in page.updated {
-            let Some(data) = marked_record(&row.data)? else {
-                changed |= self.by_entity.remove(&row.id).is_some();
-                changed |= self.edits.remove(&row.id).is_some();
+            let data = if let Some(data) = marked_record(&row.data)? {
+                data
+            } else if let Some(data) = index_record(&row.data) {
+                data
+            } else {
+                changed |= self.forget(&row.id);
                 continue;
             };
-            if data["kind"] == "edit" {
-                changed |= self.by_entity.remove(&row.id).is_some();
-                changed |= update(&mut self.edits, row, data);
-            } else {
-                if data["libraryId"] != self.library_id {
-                    return Err(Error::InvalidDiff(
-                        "another worker owns this index; restore the original worker volumes",
-                    ));
-                }
-                changed |= self.edits.remove(&row.id).is_some();
-                changed |= update(&mut self.by_entity, row, serde_json::from_value(data)?);
+            if data["kind"] != "edit" && data["libraryId"] != self.library_id {
+                return Err(Error::InvalidDiff(
+                    "another worker owns this index; restore the original worker volumes",
+                ));
             }
+            changed |= if data["namespace"] == index::NAMESPACE {
+                update(&mut self.index, row, Shard::parse(&data)?)
+            } else if data["kind"] == "edit" {
+                update(&mut self.edits, row, data)
+            } else {
+                update(&mut self.by_entity, row, serde_json::from_value(data)?)
+            };
         }
         self.cursor = self.cursor.max(page.cursor);
         Ok(changed)
+    }
+
+    fn forget(&mut self, id: &str) -> bool {
+        self.by_entity.remove(id).is_some()
+            | self.index.remove(id).is_some()
+            | self.edits.remove(id).is_some()
     }
 }
 
@@ -135,6 +185,12 @@ fn marked_record(text: &str) -> Result<Option<Value>> {
         return Ok(None);
     };
     Ok(is_ours(&data)?.then_some(data))
+}
+
+fn index_record(text: &str) -> Option<Value> {
+    serde_json::from_str(text)
+        .ok()
+        .filter(|data: &Value| data["namespace"] == index::NAMESPACE)
 }
 
 // Returning false only means "unrelated". Never downgrade an unrecognized
@@ -288,6 +344,60 @@ impl Catalog {
         Some(&self.state.by_entity[id].data)
     }
 
+    pub fn loose_faces(&self) -> LooseFaces {
+        index::loose_faces(self.state.index.values().map(|row| &row.data))
+    }
+
+    /// Every photo whose faces are published, and the profiles they are in.
+    pub fn looked_at(&self) -> BTreeMap<i64, BTreeSet<&str>> {
+        let mut result: BTreeMap<i64, BTreeSet<&str>> = BTreeMap::new();
+        for file_id in self.loose_faces().into_keys() {
+            result.entry(file_id).or_default();
+        }
+        for id in self.latest.values() {
+            let person = &self.state.by_entity[id].data;
+            for face in &person.faces {
+                result.entry(face.0).or_default().insert(&person.source_id);
+            }
+        }
+        result
+    }
+
+    /// The photos which this model already described.
+    pub fn scenes(&self, model: &str) -> Result<Scenes> {
+        let mut codes = BTreeMap::new();
+        for row in self.state.index.values() {
+            codes.extend(row.data.scenes_by(model)?);
+        }
+        Ok(Scenes {
+            model: model.to_owned(),
+            codes,
+        })
+    }
+
+    /// Writes only the records which changed, and returns their number.
+    pub async fn publish(&self, session: &Session, index: Index) -> Result<usize> {
+        let shards = self.state.index.iter();
+        let shards = shards.map(|(id, row)| (id.clone(), &row.data)).collect();
+        let writes = index::changes(&shards, index);
+        let count = writes.len();
+        for write in writes {
+            match write {
+                Write::Create(shard) => {
+                    let json = shard.record(&self.state.library_id)?;
+                    self.create(session, &json).await?;
+                }
+                Write::Update(id, shard) => {
+                    let json = shard.record(&self.state.library_id)?;
+                    let updated_at = self.state.index[&id].updated_at;
+                    self.update(session, &id, updated_at, &json).await?;
+                }
+                Write::Delete(id) => delete(session, &id).await?,
+            }
+        }
+        Ok(count)
+    }
+
     /// The caller must pass a complete scan of the single dedicated library.
     /// Upsert before pruning, so a failed scan or write cannot erase the index.
     pub async fn replace(mut self, session: &Session, next: Vec<Person>) -> Result<Changes> {
@@ -301,33 +411,55 @@ impl Catalog {
                 continue;
             }
             let json = snapshot(&person, &self.state.library_id)?;
-            let mut body = encrypted_body(&json, &self.key)?;
-            let request = if let Some((id, old)) = old {
+            if let Some((id, old)) = old {
                 changes.updated += 1;
-                body["id"] = json!(id);
-                body["expectedUpdatedAt"] = json!(old.updated_at);
-                session.api.put("/user-entity/entity")
+                self.update(session, &id, old.updated_at, &json).await?;
             } else {
                 changes.created += 1;
-                session.api.post("/user-entity/entity")
-            };
-            request.json(&body).send().await?.error_for_code().await?;
+                self.create(session, &json).await?;
+            }
         }
         // Anything left is a stale or duplicate worker snapshot. Client edits
         // were explicitly excluded from the index.
         for id in self.state.by_entity.into_keys() {
-            session
-                .api
-                .delete("/user-entity/entity")
-                .query(&[("id", id)])
-                .send()
-                .await?
-                .error_for_code()
-                .await?;
+            delete(session, &id).await?;
             changes.removed += 1;
         }
         Ok(changes)
     }
+
+    async fn create(&self, session: &Session, json: &Value) -> Result<()> {
+        let body = encrypted_body(json, &self.key)?;
+        let request = session.api.post("/user-entity/entity").json(&body);
+        request.send().await?.error_for_code().await?;
+        Ok(())
+    }
+
+    async fn update(
+        &self,
+        session: &Session,
+        id: &str,
+        updated_at: i64,
+        json: &Value,
+    ) -> Result<()> {
+        let mut body = encrypted_body(json, &self.key)?;
+        body["id"] = json!(id);
+        body["expectedUpdatedAt"] = json!(updated_at);
+        let request = session.api.put("/user-entity/entity").json(&body);
+        request.send().await?.error_for_code().await?;
+        Ok(())
+    }
+}
+
+async fn delete(session: &Session, id: &str) -> Result<()> {
+    let request = session.api.delete("/user-entity/entity");
+    request
+        .query(&[("id", id)])
+        .send()
+        .await?
+        .error_for_code()
+        .await?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -371,6 +503,58 @@ mod tests {
         assert_eq!(state.edits.len(), 1);
         assert_eq!(state.edits["a"].data["name"], "renamed");
         assert!(!state.apply(tied(vec![], vec!["b".into()])).unwrap());
+    }
+
+    #[test]
+    fn faces_are_compact_and_optional() {
+        let old = json!({"sourceId": "a", "name": "", "fileIDs": [3, 5],
+            "avatar": "", "avatarMime": "image/jpeg"});
+        let mut person: Person = serde_json::from_value(old.clone()).unwrap();
+        assert!(person.faces_in(3).is_empty());
+        assert_eq!(serde_json::to_value(&person).unwrap(), old);
+
+        let face = |file_id, left| Face(file_id, [left, 0, left + 9, 9], 80, 2, 1);
+        person.faces = vec![face(3, 0), face(5, 0), face(5, 40)];
+        assert_eq!(person.faces_in(5), [face(5, 0), face(5, 40)]);
+        assert!(person.faces_in(4).is_empty());
+        let json = serde_json::to_value(&person).unwrap();
+        assert_eq!(json["faces"][0], json!([3, [0, 0, 9, 9], 80, 2, 1]));
+        assert_eq!(serde_json::from_value::<Person>(json).unwrap(), person);
+    }
+
+    #[test]
+    fn the_index_follows_the_diff_and_older_checkpoints_replay_it() {
+        let mut state = Checkpoint {
+            library_id: "library".into(),
+            ..Checkpoint::default()
+        };
+        let row = |id: &str, file: i64| RemotePerson {
+            id: id.into(),
+            updated_at: 20,
+            data: Shard::Faces {
+                faces: vec![],
+                no_faces: vec![file],
+            }
+            .record("library")
+            .unwrap()
+            .to_string(),
+        };
+        let page = tied(vec![row("a", 1), row("b", 2), edit("c", "name")], vec![]);
+        assert!(state.apply(page).unwrap());
+        let page = tied(vec![row("a", 3)], vec!["b".into()]);
+        assert!(state.apply(page).unwrap());
+        assert!(!state.apply(tied(vec![row("a", 3)], vec![])).unwrap());
+        let faces = index::loose_faces(state.index.values().map(|row| &row.data));
+        assert_eq!(faces, BTreeMap::from([(3, vec![])]));
+        assert_eq!(state.edits.len(), 1);
+
+        let mut saved = serde_json::to_value(&state).unwrap();
+        assert!(serde_json::from_value::<Checkpoint>(saved.clone()).is_ok());
+        saved.as_object_mut().unwrap().remove("index");
+        assert!(serde_json::from_value::<Checkpoint>(saved).is_err());
+
+        state.library_id = "another".into();
+        assert!(state.apply(tied(vec![row("d", 1)], vec![])).is_err());
     }
 
     #[test]

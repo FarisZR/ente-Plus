@@ -8,6 +8,7 @@ pub use ente_photos::memories::{
     ShownClipMemory, ShownPerson, ShownSpecial, ShownTrip, SmartMemories, Special, SpecialFormat,
     ThenAndNow, TimeMemory, TripDetection, TripMemory, TripName,
 };
+pub use ente_photos::recognized::RecognizedFace;
 use flutter_rust_bridge::frb;
 
 use super::location_api::LocationIndex;
@@ -112,6 +113,7 @@ pub struct _MemoriesRequest {
     pub people_hidden_from_memories: Vec<String>,
     pub me_person_id: Option<String>,
     pub shows_unnamed_people: bool,
+    pub recognized_faces: Option<Vec<RecognizedFace>>,
     pub shown_people: Vec<ShownPerson>,
     pub shown_trips: Vec<ShownTrip>,
     pub cached_trips: Vec<CachedTrip>,
@@ -128,6 +130,14 @@ pub struct _MemoryPerson {
     pub id: String,
     pub is_ignored: bool,
     pub birth_date: Option<LocalDate>,
+}
+
+#[frb(mirror(RecognizedFace))]
+pub struct _RecognizedFace {
+    pub face_id: String,
+    pub person_id: String,
+    pub faces_in_photo: u32,
+    pub blur: f64,
 }
 
 #[frb(mirror(ShownPerson))]

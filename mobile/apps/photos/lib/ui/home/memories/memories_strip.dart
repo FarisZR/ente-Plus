@@ -531,9 +531,7 @@ class _MemoriesStripWidgetState extends State<MemoriesStripWidget> {
       memoryLanePerson = person;
     }
     if (!shouldHide) {
-      final mlDataDB = isLocalGalleryMode
-          ? MLDataDB.localGalleryInstance
-          : MLDataDB.instance;
+      final mlDataDB = MLDataDB.people;
       final faceIDs = memoryLane.isCluster
           ? (await mlDataDB.getFaceIDsForCluster(memoryLane.personId)).toSet()
           : await mlDataDB.getFaceIDsForPerson(memoryLane.personId);

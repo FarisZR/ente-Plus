@@ -756,22 +756,27 @@ impl MlDb {
         self.read_column(&sql, params_from_iter(parameters))
     }
 
-    pub(crate) fn count_fully_indexed_files(&self, file_ids: &[i64]) -> Result<i64> {
+    /// Faces can come from another service, which leaves only scenes to index.
+    pub(crate) fn count_fully_indexed_files(
+        &self,
+        file_ids: &[i64],
+        needs_faces: bool,
+    ) -> Result<i64> {
         let file_ids = serde_json::to_string(file_ids)
             .map_err(|error| Error::Invalid(format!("could not encode file IDs: {error}")))?;
         self.read_value(
             r#"
             SELECT COUNT(*)
             FROM json_each(?) AS requested
-            WHERE EXISTS (
+            WHERE (NOT ? OR EXISTS (
                 SELECT 1 FROM faces
                 WHERE file_id = requested.value AND ml_version >= ?
-            ) AND EXISTS (
+            )) AND EXISTS (
                 SELECT 1 FROM clip
                 WHERE file_id = requested.value AND ml_version >= ?
             )
             "#,
-            (file_ids, FACE_ML_VERSION, CLIP_ML_VERSION),
+            (file_ids, needs_faces, FACE_ML_VERSION, CLIP_ML_VERSION),
         )
     }
 }
@@ -1003,12 +1008,15 @@ pub(in crate::ml_db) mod tests {
         .unwrap();
         db.bulk_insert_faces(&[good_face(i64::MAX, 0)]).unwrap();
 
-        assert_eq!(db.count_fully_indexed_files(&[]).unwrap(), 0);
+        assert_eq!(db.count_fully_indexed_files(&[], true).unwrap(), 0);
         assert_eq!(
-            db.count_fully_indexed_files(&[i64::MAX, 11, 10, 7, 6, 2, 1])
+            db.count_fully_indexed_files(&[i64::MAX, 11, 10, 7, 6, 2, 1], true)
                 .unwrap(),
             3
         );
+        db.insert_clip_rows(&[clip::tests::full_clip(999)]).unwrap();
+        assert_eq!(db.count_fully_indexed_files(&[999], true).unwrap(), 0);
+        assert_eq!(db.count_fully_indexed_files(&[999], false).unwrap(), 1);
     }
 
     #[test]

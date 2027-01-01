@@ -655,6 +655,9 @@ class MLService {
       }
       if (mode != MLMode.localGallery) {
         await _buildPendingVectorGraphs(mlDataDB, control);
+        if (MLDataDB.useWorkerScenes) {
+          await _buildPendingVectorGraphs(MLDataDB.workerScenes, control);
+        }
         if (control.stopRequested) {
           _logRunStopped(control, "after building vector graphs");
           return MlRunDisposition.stopped;

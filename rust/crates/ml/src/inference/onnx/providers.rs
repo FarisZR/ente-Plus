@@ -45,6 +45,7 @@ pub(crate) enum ExecutionProvider {
     WebGpu,
     Xnnpack,
     Cpu,
+    CpuInteractive,
 }
 
 impl ExecutionProvider {
@@ -53,7 +54,7 @@ impl ExecutionProvider {
             Self::CoreMl => Some("CoreML"),
             Self::WebGpu => Some("WebGPU"),
             Self::Xnnpack => Some("XNNPACK"),
-            Self::Cpu => None,
+            Self::Cpu | Self::CpuInteractive => None,
         }
     }
 }
@@ -85,6 +86,10 @@ fn provider_attempt(
     });
     match provider {
         ExecutionProvider::Cpu => ProviderAttempt::cpu_only(),
+        ExecutionProvider::CpuInteractive => ProviderAttempt {
+            disable_intra_op_spinning: true,
+            ..ProviderAttempt::cpu_only()
+        },
         #[cfg(any(target_os = "ios", target_os = "macos"))]
         ExecutionProvider::CoreMl => {
             let coreml_provider = coreml_provider(_gpu_options, _coreml_cache_dir);
@@ -145,7 +150,7 @@ pub(super) fn build_session(
     let mut builder = Session::builder(&environment)?
         .with_auto_device(AutoDevicePolicy::PreferCPU)?
         .with_optimization_level(GraphOptimizationLevel::All)?
-        .with_intra_threads(1)?
+        .with_intra_threads(threads(request.provider))?
         .with_inter_threads(1)?;
 
     if attempt.disable_cpu_fallback {
@@ -167,6 +172,15 @@ pub(super) fn build_session(
     Ok(session)
 }
 
+fn threads(provider: ExecutionProvider) -> usize {
+    match provider {
+        ExecutionProvider::CpuInteractive => {
+            std::thread::available_parallelism().map_or(1, |cores| cores.get().min(4))
+        }
+        _ => 1,
+    }
+}
+
 pub(super) fn plan_providers(mode: ExecutionMode) -> Vec<ExecutionProvider> {
     match mode {
         ExecutionMode::PlatformDefault => platform_default_providers(),
@@ -175,6 +189,7 @@ pub(super) fn plan_providers(mode: ExecutionMode) -> Vec<ExecutionProvider> {
             .filter(|provider| *provider != ExecutionProvider::Xnnpack)
             .collect(),
         ExecutionMode::CpuOnly => vec![ExecutionProvider::Cpu],
+        ExecutionMode::CpuInteractive => vec![ExecutionProvider::CpuInteractive],
     }
 }
 
@@ -357,7 +372,7 @@ mod tests {
                 let (strict, provider_count) = match provider {
                     ExecutionProvider::CoreMl => (!subgraphs, 1),
                     ExecutionProvider::WebGpu => (true, 1),
-                    ExecutionProvider::Cpu => (false, 1),
+                    ExecutionProvider::Cpu | ExecutionProvider::CpuInteractive => (false, 1),
                     ExecutionProvider::Xnnpack => (false, 2),
                 };
                 assert_eq!(ocr.disable_cpu_fallback, strict);

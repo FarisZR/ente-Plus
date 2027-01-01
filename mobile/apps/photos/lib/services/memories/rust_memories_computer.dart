@@ -21,6 +21,7 @@ import "package:photos/models/memories/time_memory.dart";
 import "package:photos/models/memories/trip_memory.dart";
 import "package:photos/models/ml/face/person.dart";
 import "package:photos/service_locator.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/memories/memories_computer.dart";
 import "package:photos/services/memories/memory_sources.dart";
@@ -32,14 +33,11 @@ class RustMemoriesComputer implements MemoriesComputer {
 
   static const _minimumClipIndexedFiles = 5;
 
-  MLDataDB get _mlDataDB =>
-      isLocalGalleryMode ? MLDataDB.localGalleryInstance : MLDataDB.instance;
+  MLDataDB get _mlDataDB => MLDataDB.scenes;
 
   @override
   Future<bool> isMlReady() async {
-    if (!hasGrantedMLConsent || !localSettings.isMLLocalIndexingEnabled) {
-      return false;
-    }
+    if (!hasMlIndex) return false;
     try {
       return await _mlDataDB.getClipIndexedFileCount() >=
           _minimumClipIndexedFiles;
@@ -204,6 +202,7 @@ class RustMemoriesComputer implements MemoriesComputer {
       ],
       mePersonId: me?.remoteID,
       showsUnnamedPeople: mlEnabled && localSettings.showLocalGalleryModeOption,
+      recognizedFaces: mlEnabled ? await recognizedFaces() : null,
       shownPeople: [
         for (final log in oldCache?.peopleShownLogs ?? <PeopleShownLog>[])
           rust.ShownPerson(

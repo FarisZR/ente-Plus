@@ -1,6 +1,7 @@
 mod client;
 mod preview;
 mod raw;
+mod reader;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -14,8 +15,9 @@ use ente_core::Session;
 use ente_photos::{
     collections::{Collection, Kind as AlbumKind, Visibility},
     files::{self, Kind},
-    immich::{Catalog, Changes, suggest_merges},
+    immich::{Catalog, Changes, Index},
     ml_consent,
+    scenes::MODEL,
 };
 use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
@@ -249,12 +251,11 @@ async fn plan_previews(
         };
         for row in rows {
             let row = row?;
-            if row.owner_id != session.user_id || row.album_ids.iter().any(|id| hidden.contains(id))
-            {
+            if row.album_ids.iter().any(|id| hidden.contains(id)) {
                 continue;
             }
             let file = row.file?;
-            if !matches!(file.kind, Kind::Image | Kind::LivePhoto)
+            if !matches!(file.kind, Kind::Image | Kind::LivePhoto | Kind::Video)
                 || matches!(file.visibility, Some(Visibility::Hidden))
             {
                 continue;
@@ -302,6 +303,9 @@ struct Report {
     failed_jobs: usize,
     suggested_merges: usize,
     people: Option<usize>,
+    scenes: Option<usize>,
+    /// Updated records about photos instead of profiles.
+    photo_records: usize,
     changes: Changes,
 }
 
@@ -409,60 +413,66 @@ pub async fn run(
         client.scan().await?;
         fs::remove_file(&library.dirty)?;
     }
+    let mut index = Index::default();
     let workload = client.workload().await?;
     report.pending_jobs = workload.pending;
     report.failed_jobs = workload.failed;
+    let mut people = None;
     if workload.pending == 0 {
         let snapshot = client.snapshot(library.namespace, &local).await?;
         report.waiting_for_immich = local.len() - snapshot.len();
+        if args.scenes {
+            // Immich describes photos more slowly than it finds faces, so
+            // publish what there is.
+            let scenes = snapshot.scenes(&client, catalog.scenes(MODEL)?, &local)?;
+            report.scenes = Some(scenes.codes.len());
+            index.scenes = Some(scenes);
+        }
         // An incomplete search or a missing bind mount must never erase the
         // previously published index. Immich processes external scans asynchronously.
         if snapshot.len() == local.len() {
-            let mut people = snapshot
-                .people(&client, &catalog, &library.directory)
+            let (found, loose) = snapshot
+                .people(
+                    &client,
+                    &catalog,
+                    &library.directory,
+                    usize::from(args.jobs),
+                    args.face_reader,
+                )
                 .await?;
             ensure!(
-                workload.failed == 0 || people.len() >= catalog.len() || local.is_empty(),
+                workload.failed == 0 || found.len() >= catalog.len() || local.is_empty(),
                 "Immich reports failed jobs and missing profiles, keeping the previous index"
             );
-            let changed = people.len() != catalog.len()
-                || people
-                    .iter()
-                    .any(|person| catalog.get(&person.source_id) != Some(person));
-            if args.face_reader && changed && !people.is_empty() {
-                let centroids = client.centroids()?;
-                ensure!(
-                    people
-                        .iter()
-                        .all(|person| centroids.contains_key(&person.source_id)),
-                    "recognition results are still changing, retry the sync"
-                );
-                suggest_merges(&mut people, &centroids);
-            }
-            report.suggested_merges = people
+            report.suggested_merges = found
                 .iter()
                 .filter(|p| p.suggested_merge_into.is_some())
                 .count();
-            report.people = Some(people.len());
-            ensure!(
-                ml_consent::granted(session).await?,
-                "machine learning was disabled during recognition"
-            );
-            report.changes = catalog.replace(session, people).await?;
-            if report.changes != Changes::default() {
-                // Include published profiles immediately, in the same order
-                // the clients read them, without another full download.
-                load_catalog(session, &args.library, library.namespace).await?;
-            }
+            report.people = Some(found.len());
+            people = Some(found);
+            index.faces = Some(loose);
         } else if snapshot.len() < previous {
             save(&library.dirty, b"")?;
         }
+    }
+    ensure!(
+        ml_consent::granted(session).await?,
+        "machine learning was disabled during recognition"
+    );
+    report.photo_records = catalog.publish(session, index).await?;
+    if let Some(people) = people {
+        report.changes = catalog.replace(session, people).await?;
+    }
+    if report.photo_records > 0 || report.changes != Changes::default() {
+        // Include published profiles immediately, in the same order the
+        // clients read them, without another full download.
+        load_catalog(session, &args.library, library.namespace).await?;
     }
     output::action(
         options.json,
         &report,
         &format!(
-            "{} previews (+{}, -{}), {} skipped, {} failed, {} remaining, {} awaiting scan, {} pending jobs, {} failed jobs, {} suggested links, {} people",
+            "{} previews (+{}, -{}), {} skipped, {} failed, {} remaining, {} awaiting scan, {} pending jobs, {} failed jobs, {} suggested links, {} scenes, {} people",
             report.previews,
             report.added,
             report.removed,
@@ -473,6 +483,7 @@ pub async fn run(
             report.pending_jobs,
             report.failed_jobs,
             report.suggested_merges,
+            report.scenes.unwrap_or_default(),
             report
                 .people
                 .map(|p| p.to_string())

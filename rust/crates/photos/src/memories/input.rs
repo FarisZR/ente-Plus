@@ -6,7 +6,9 @@ use super::HOME_MEMORY_ITEM_LIMIT;
 use super::calendar::{LocalDate, MICROS_PER_DAY, MICROS_PER_SECOND};
 use super::output::{ClipMemoryType, PeopleMemoryType};
 use crate::location::LocationIndex;
+use crate::ml_db::CLIP_EMBEDDING_DIMENSIONS;
 use crate::ml_store::Result;
+use crate::recognized::RecognizedFace;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MemoryFile {
@@ -29,6 +31,8 @@ pub struct MemoriesRequest {
     pub people_hidden_from_memories: Vec<String>,
     pub me_person_id: Option<String>,
     pub shows_unnamed_people: bool,
+    /// Replaces the people in the ML index when present.
+    pub recognized_faces: Option<Vec<RecognizedFace>>,
     pub shown_people: Vec<ShownPerson>,
     pub shown_trips: Vec<ShownTrip>,
     pub cached_trips: Vec<CachedTrip>,
@@ -138,6 +142,10 @@ pub struct UnnamedCluster {
 }
 
 pub trait ClipVectors {
+    /// The same theme for the model which recognized these photos.
+    fn theme(&self, text: &[i8; CLIP_EMBEDDING_DIMENSIONS]) -> [i8; CLIP_EMBEDDING_DIMENSIONS] {
+        *text
+    }
     fn matches(&self, query: &[f32], min_similarity: f32) -> Result<Vec<(i64, f32)>>;
     fn vector(&self, file_id: i64) -> Result<Option<Vec<f32>>>;
 }

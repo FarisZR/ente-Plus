@@ -81,7 +81,6 @@ void main() {
           #showIgnoredOnly: false,
           #includeEmptyPersons: false,
           #coverHeroTagPrefix: "people_search",
-          #peopleQuery: "aLeX",
         });
       } else {
         expect(call.positionalArguments.last, "aLeX");

@@ -89,9 +89,7 @@ Future<String?> checkUsedFaceIDForPersonOrClusterId(
     personOrClusterID,
   );
   if (cachedFaceID != null) return cachedFaceID;
-  final mlDataDB = isLocalGalleryMode
-      ? MLDataDB.localGalleryInstance
-      : MLDataDB.instance;
+  final mlDataDB = MLDataDB.people;
   final String? faceIDFromDB = await mlDataDB.getFaceIdUsedForPersonOrCluster(
     personOrClusterID,
   );
@@ -105,9 +103,7 @@ Future<void> putFaceIdCachedForPersonOrCluster(
   String personOrClusterID,
   String faceID,
 ) async {
-  final mlDataDB = isLocalGalleryMode
-      ? MLDataDB.localGalleryInstance
-      : MLDataDB.instance;
+  final mlDataDB = MLDataDB.people;
   await mlDataDB.putFaceIdCachedForPersonOrCluster(personOrClusterID, faceID);
   _personOrClusterIdToCachedFaceID.put(personOrClusterID, faceID);
 }
@@ -130,9 +126,7 @@ void clearCachedFaceIDsForPersonsAndClusters() {
 Future<void> checkRemoveCachedFaceIDForPersonOrClusterId(
   String personOrClusterID,
 ) async {
-  final mlDataDB = isLocalGalleryMode
-      ? MLDataDB.localGalleryInstance
-      : MLDataDB.instance;
+  final mlDataDB = MLDataDB.people;
   final String? cachedFaceID = await mlDataDB.getFaceIdUsedForPersonOrCluster(
     personOrClusterID,
   );
@@ -290,7 +284,7 @@ Future<Uint8List?> precomputeClusterFaceCrop(
   try {
     final w = (kDebugMode ? EnteWatch('precomputeClusterFaceCrop') : null)
       ?..start();
-    final FaceWithoutEmbedding? face = await MLDataDB.instance
+    final FaceWithoutEmbedding? face = await MLDataDB.people
         .getCoverFaceForPerson(
           recentFileID: file.uploadedFileID!,
           clusterID: clusterID,

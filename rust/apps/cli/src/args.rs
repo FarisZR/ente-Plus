@@ -446,6 +446,11 @@ pub struct ImmichArgs {
         help = "Suggest reversible links using the private ente_face_reader psql service"
     )]
     pub face_reader: bool,
+    #[arg(
+        long,
+        help = "Also publish what photos show, from Immich's smart search through the same service"
+    )]
+    pub scenes: bool,
 }
 
 #[cfg(feature = "immich")]

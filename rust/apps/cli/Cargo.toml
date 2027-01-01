@@ -10,7 +10,7 @@ path = "src/main.rs"
 
 [features]
 museum = []
-immich = ["dep:ente-image", "dep:ente-live-photo", "dep:futures-util", "reqwest/json"]
+immich = ["dep:ente-image", "dep:image", "dep:ente-live-photo", "dep:futures-util", "reqwest/json"]
 
 [dependencies]
 anyhow.workspace = true
@@ -27,6 +27,7 @@ ente-location.workspace = true
 ente-image = { workspace = true, optional = true }
 ente-live-photo = { workspace = true, optional = true }
 futures-util = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
 ente-paste.workspace = true
 ente-photos.workspace = true
 ente-photos-export.workspace = true

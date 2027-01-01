@@ -31,6 +31,26 @@ const CLIP_TEXT_VOCAB_FILE: ModelAssetFile = ModelAssetFile {
     sha256: "67603cfda2e032ad77b5f8808af37789d590db664b26df8705d2bf8b3c553fc8",
 };
 
+/// Made by infra/plus/scenes/quantize.py from Google's SigLIP 2, which has the
+/// Apache 2.0 license. Change the name of the release with the files.
+const SCENE_MODEL_HOST: &str =
+    "https://github.com/FarisZR/ente-Plus/releases/download/scene-text-1";
+const SCENE_TEXT_MODEL_FILE: ModelAssetFile = ModelAssetFile {
+    name: "siglip2-so400m-text-q4.onnx",
+    size: 599_072,
+    sha256: "5ce92ef09a9c1b8aa0502d58fa8bc59216f6bea4198d1d8d8be7fb9b81de1455",
+};
+const SCENE_TEXT_WEIGHTS_FILE: ModelAssetFile = ModelAssetFile {
+    name: "siglip2-so400m-text-q4.onnx.data",
+    size: 446_627_520,
+    sha256: "34daf0a76c6d7c839e22757004e84fcf8ae7c4674cd778c9511e506a17fa1124",
+};
+const SCENE_TEXT_WORDS_FILE: ModelAssetFile = ModelAssetFile {
+    name: "siglip2-words.txt",
+    size: 2_188_915,
+    sha256: "a02ce5ace202ad45943737fd86eb932d3be003d5e3a2b8ece71b02afe41e8096",
+};
+
 const RETIRED_MODEL_KEYS: &[&str] = &[];
 
 const RETIRED_LEGACY_MODEL_FILES: &[&str] = &[
@@ -128,6 +148,34 @@ pub fn clip_text_paths(store: &AssetStore) -> ClipTextPaths {
 
 pub fn clip_text_asset() -> Asset {
     model_asset(Model::ClipText, ModelFormat::Onnx)
+}
+
+fn scene_text_asset() -> Asset {
+    model_asset(Model::SceneText, ModelFormat::Onnx)
+}
+
+/// The text model for photos which a worker recognized.
+pub async fn ensure_scene_text(
+    store: &AssetStore,
+    legacy_dir: &Path,
+) -> Result<ClipTextPaths, DownloadError> {
+    let asset = scene_text_asset();
+    ensure_mobile_models(store, legacy_dir, std::slice::from_ref(&asset), |_| {}).await?;
+    let path = |file: ModelAssetFile| {
+        #[expect(
+            clippy::expect_used,
+            reason = "The filename and asset come from the same catalog entry"
+        )]
+        store.file_path(&asset, file.name).expect("scene text file")
+    };
+    Ok(ClipTextPaths {
+        model: path(SCENE_TEXT_MODEL_FILE),
+        vocab: path(SCENE_TEXT_WORDS_FILE),
+    })
+}
+
+pub fn is_scene_text_downloaded(store: &AssetStore) -> bool {
+    store.is_downloaded(&scene_text_asset())
 }
 
 pub async fn ensure_indexing_models(
@@ -419,6 +467,15 @@ fn onnx_model_asset_spec(model: Model) -> ModelAssetSpec {
             host: PRODUCTION_MODEL_HOST,
             key: "mobileclip_s2_text_opset18_quant",
             files: &[CLIP_TEXT_MODEL_FILE, CLIP_TEXT_VOCAB_FILE],
+        },
+        Model::SceneText => ModelAssetSpec {
+            host: SCENE_MODEL_HOST,
+            key: "siglip2_so400m_text_q4",
+            files: &[
+                SCENE_TEXT_MODEL_FILE,
+                SCENE_TEXT_WEIGHTS_FILE,
+                SCENE_TEXT_WORDS_FILE,
+            ],
         },
         Model::PetFaceDetection => ModelAssetSpec {
             host: PRODUCTION_MODEL_HOST,
@@ -1084,11 +1141,18 @@ mod tests {
         for model in Model::ALL {
             let onnx = model_asset_spec(model, ModelFormat::Onnx);
             let litert = model_asset_spec(model, ModelFormat::LiteRt);
-            assert_eq!(onnx.host, PRODUCTION_MODEL_HOST);
+            if model != Model::SceneText {
+                assert_eq!(onnx.host, PRODUCTION_MODEL_HOST);
+            }
             let litert_key = match model {
                 Model::FaceDetection => "yolov5s_face_640_640_rawhead",
                 Model::FaceEmbedding => "mobilefacenet_prelu_fp16w",
                 Model::ClipImage => "mobileclip_s2_image_static_fp16w",
+                Model::SceneText => {
+                    assert_eq!(litert.host, SCENE_MODEL_HOST);
+                    assert_eq!(litert.key, onnx.key);
+                    continue;
+                }
                 _ => {
                     assert_eq!(litert.host, PRODUCTION_MODEL_HOST);
                     assert_eq!(litert.key, onnx.key);

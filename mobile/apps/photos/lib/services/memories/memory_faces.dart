@@ -58,7 +58,7 @@ Future<MemoryFaces> _load(Set<Object> ids) async {
   if (ids.isEmpty) return const {};
   if (ids is Set<int>) {
     final people = await PersonService.instance.getPersons();
-    return MLDataDB.instance.getFaceBoxesForFileIDs(
+    return MLDataDB.people.getFaceBoxesForFileIDs(
       ids,
       hiddenPeople: {
         for (final person in people)

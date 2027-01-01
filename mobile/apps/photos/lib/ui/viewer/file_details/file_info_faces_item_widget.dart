@@ -528,7 +528,7 @@ class _FacesItemWidgetState extends State<FacesItemWidget> {
     );
     if (!mounted || result?.action != ButtonAction.first) return;
 
-    final mlDataDB = MLDataDB.instance;
+    final mlDataDB = MLDataDB.people;
 
     final faceIDToNewClusterID = <String, String>{};
     final clusterIDs = <String>{};
@@ -624,7 +624,7 @@ class _FacesItemWidgetState extends State<FacesItemWidget> {
 
     final mlDataDB = isLocalGallery
         ? MLDataDB.localGalleryInstance
-        : MLDataDB.instance;
+        : MLDataDB.people;
     final faces = await mlDataDB.getFacesForGivenFileID(fileKey);
 
     if (faces == null) {

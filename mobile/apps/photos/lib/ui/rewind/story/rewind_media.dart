@@ -101,7 +101,7 @@ class RewindMedia {
     for (final person in people) {
       if (!person.data.hideFromMemories) continue;
       hidden.addAll(person.data.manuallyAssigned);
-      final faceIds = await MLDataDB.instance.getFaceIDsForPerson(
+      final faceIds = await MLDataDB.people.getFaceIDsForPerson(
         person.remoteID,
       );
       hidden.addAll([
@@ -156,8 +156,7 @@ class RewindMedia {
   final _blurryFaces = <int, Map<String, FaceWithoutEmbedding>>{};
   final _shownFaces = <String, List<RewindFace>>{};
 
-  MLDataDB get _ml =>
-      isLocalGalleryMode ? MLDataDB.localGalleryInstance : MLDataDB.instance;
+  MLDataDB get _ml => MLDataDB.people;
 
   Set<int> get hiddenPeopleFiles => _hiddenPeopleFiles;
 

@@ -5,6 +5,8 @@ import "package:ente_strings/ente_strings.dart";
 import "package:logging/logging.dart";
 import "package:material_ui/material_ui.dart";
 import "package:photos/core/event_bus.dart";
+import "package:photos/db/ml/db.dart";
+import "package:photos/db/ml/worker_faces_db.dart";
 import "package:photos/events/people_changed_event.dart";
 import "package:photos/models/ml/face/person.dart";
 import "package:photos/models/search/search_constants.dart";
@@ -94,6 +96,10 @@ class _PeopleSelectionActionWidgetState
     return personMap[personID]?.data.assigned.isNotEmpty ?? false;
   }
 
+  /// Ente cannot undo this for its own people, but every correction to the
+  /// trusted worker's people stays reversible.
+  bool get _canMergePersons => MLDataDB.people is WorkerFacesDB;
+
   void _selectionChangedListener() {
     if (mounted) {
       setState(() {});
@@ -146,7 +152,8 @@ class _PeopleSelectionActionWidgetState
         final bool showReviewAction = onlySelectedPersonHasAssignedCluster;
         final bool showMergeAction = onlyIgnoredPersonsSelected
             ? false
-            : selectedClusterIds.isNotEmpty;
+            : selectedClusterIds.isNotEmpty ||
+                  _canMergePersons && selectedPersonIds.length > 1;
         final bool showResetAction = onlyIgnoredPersonsSelected
             ? false
             : onlyOnePerson;
@@ -589,13 +596,14 @@ class _PeopleSelectionActionWidgetState
     final personMap = await personEntitiesMapFuture;
     final selectedPersonIds = _getSelectedPersonIds(personMap);
     final selectedClusterIds = _getSelectedClusterIds();
-    if (selectedClusterIds.isEmpty) return;
-
-    if (!mounted) return;
     final namedSelectedPersonIds = _getNamedSelectedPersonIds(
       selectedPersonIds,
       personMap,
     );
+    final mergePersons = _canMergePersons && namedSelectedPersonIds.length > 1;
+    if (selectedClusterIds.isEmpty && !mergePersons) return;
+
+    if (!mounted) return;
 
     String? targetPersonId;
     PersonEntity? targetPerson;
@@ -609,16 +617,16 @@ class _PeopleSelectionActionWidgetState
         minClusterSize: kMinimumClusterSizeAllFaces,
       );
       if (!mounted) return;
-      final namedPersons = initialPersons
-          .where(
-            (result) =>
-                (result.params[kPersonParamID] as String?)?.isNotEmpty ?? false,
-          )
-          .toList();
+      final namedPersons = initialPersons.where((result) {
+        final id = result.params[kPersonParamID] as String? ?? "";
+        return mergePersons
+            ? namedSelectedPersonIds.contains(id)
+            : id.isNotEmpty;
+      }).toList();
       final selection = await showMergeClustersToPersonPage(
         context,
         initialPersons: namedPersons,
-        seedClusterId: selectedClusterIds.first,
+        seedClusterId: selectedClusterIds.firstOrNull,
       );
       if (!mounted) return;
       targetPersonId = selection?.personId;
@@ -631,15 +639,13 @@ class _PeopleSelectionActionWidgetState
     final person = targetPerson ?? personMap[targetPersonId];
     if (person == null) return;
     try {
-      for (final clusterID in selectedClusterIds) {
-        if (seedClusterId != null && clusterID == seedClusterId) {
-          continue;
-        }
-        await ClusterFeedbackService.instance.addClusterToExistingPerson(
-          clusterID: clusterID,
-          person: person,
-        );
+      if (MLDataDB.people case final WorkerFacesDB worker when mergePersons) {
+        await worker.mergePersons(person.remoteID, namedSelectedPersonIds);
       }
+      await ClusterFeedbackService.instance.addClustersToExistingPerson(
+        person: person,
+        clusterIDs: selectedClusterIds.where((id) => id != seedClusterId),
+      );
       widget.selectedPeople.clearAll();
     } catch (e, s) {
       _logger.severe('Merging clusters failed', e, s);

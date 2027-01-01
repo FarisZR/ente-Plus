@@ -1,18 +1,24 @@
 """Exercise the polling loop without a signed-in account or network."""
 from contextlib import redirect_stderr
 from io import StringIO
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import worker
 
 
-def ready(pending=0, waiting=0, remaining=0):
+def ready(pending=0, waiting=0, remaining=0, scenes=9):
     return 0, {
         "pendingJobs": pending,
         "waitingForImmich": waiting,
         "remaining": remaining,
+        "previews": 9,
+        "scenes": None if pending else scenes,
     }
 
 
@@ -39,6 +45,7 @@ class PollingTests(TestCase):
             patch.object(worker, "sync", sync),
             patch.object(worker, "wait_for_index", wait),
             patch.object(worker.time, "sleep", sleep),
+            patch.object(worker, "configure_scenes", lambda: events.append("scenes")),
             redirect_stderr(StringIO()),
             self.assertRaises(StopIteration),
         ):
@@ -58,6 +65,70 @@ class PollingTests(TestCase):
     def test_failure_does_not_spin_on_retry(self):
         actual = self.events(ready(pending=1), (1, {}), ready())
         self.assertEqual(actual, ["full", "queues", "publish", "sleep", "full", "sleep"])
+
+    def test_missing_scenes_are_requested_again_without_insisting(self):
+        actual = self.events(ready(scenes=0), ready(scenes=8), ready(scenes=8), ready())
+        self.assertEqual(actual, [
+            "full", "scenes", "sleep", "full", "scenes", "sleep", "full", "sleep", "full", "sleep"
+        ])
+
+    def test_scenes_can_be_off(self):
+        with patch.object(worker, "SCENES", False):
+            self.assertEqual(self.events(ready(scenes=None)), ["full", "sleep"])
+
+
+class SceneTests(TestCase):
+    def configure(self, clip, concurrency=1, scenes=True, refuse=None):
+        config = {
+            "machineLearning": {"clip": clip},
+            "job": {"smartSearch": {"concurrency": concurrency}},
+        }
+        calls = []
+
+        def api(path, body=None, token=None, method=None, key=None):
+            if path == "auth/login":
+                return {"accessToken": "token"}
+            self.assertEqual(token, "token")
+            if path == "system-config" and method is None:
+                return config
+            calls.append((path, json.dumps(body, sort_keys=True)))
+            if path == "jobs/smartSearch" and refuse:
+                raise HTTPError(path, refuse, "", None, None)
+            return None
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(worker, "ADMIN", Path(directory) / "admin.json"),
+            patch.object(worker, "SCENES", scenes),
+            patch.object(worker, "wait_ready"),
+            patch.object(worker, "api", api),
+        ):
+            worker.ADMIN.write_text("{}")
+            worker.configure_scenes()
+        self.assertEqual(calls.pop()[0], "auth/logout")
+        return config, [path for path, _ in calls]
+
+    def test_an_older_library_gets_the_scene_model(self):
+        config, calls = self.configure({"enabled": False, "modelName": "ViT-B-32__openai"}, 2)
+        self.assertEqual(config["machineLearning"]["clip"],
+                         {"enabled": True, "modelName": worker.SCENE_MODEL})
+        self.assertEqual(config["job"]["smartSearch"]["concurrency"], 1)
+        self.assertEqual(calls, ["system-config", "jobs/smartSearch"])
+        # Changing nothing must not make Immich start over.
+        self.assertEqual(self.configure(config["machineLearning"]["clip"])[1], ["jobs/smartSearch"])
+
+    def test_scenes_can_be_turned_off_and_keep_their_results(self):
+        clip = {"enabled": True, "modelName": worker.SCENE_MODEL}
+        config, calls = self.configure(clip, scenes=False)
+        self.assertEqual(config["machineLearning"]["clip"],
+                         {"enabled": False, "modelName": worker.SCENE_MODEL})
+        self.assertEqual(calls, ["system-config"])
+
+    def test_a_running_search_is_left_alone(self):
+        clip = {"enabled": True, "modelName": worker.SCENE_MODEL}
+        self.assertEqual(self.configure(clip, refuse=400)[1], ["jobs/smartSearch"])
+        with self.assertRaises(HTTPError):
+            self.configure(clip, refuse=500)
 
 
 class DiskTests(TestCase):
@@ -86,6 +157,7 @@ class DiskTests(TestCase):
             self.assertEqual(worker.sync([])[0], 2)
             command = run.call_args.args[0]
             self.assertEqual(command[command.index("--batch-size") + 1], "0")
+            self.assertIn("--scenes", command)
             self.assertEqual(worker.sync([], publish_only=True)[0], 0)
 
 

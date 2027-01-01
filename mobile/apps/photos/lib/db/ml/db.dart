@@ -44,6 +44,35 @@ class MLDataDB {
     rust.VectorPrecision.float32,
   );
 
+  /// What the trusted worker recognized in the photos, with a much larger
+  /// model than the one which fits on this device.
+  static final MLDataDB workerScenes = MLDataDB._privateConstructor(
+    "ente.ml.scenes.db",
+    rust.VectorPrecision.int8,
+  );
+
+  /// Whether the worker knows enough photos to take over from [instance].
+  static bool useWorkerScenes = false;
+
+  /// What each photo shows, for everything that searches or picks photos.
+  static MLDataDB get scenes => isLocalGalleryMode
+      ? localGalleryInstance
+      : useWorkerScenes
+      ? workerScenes
+      : instance;
+
+  /// For a view which answers some questions from elsewhere.
+  MLDataDB.overlay()
+    : this._privateConstructor("ente.ml.db", rust.VectorPrecision.int8);
+
+  /// The trusted worker's view of who is in which photo, once it has one.
+  static MLDataDB? worker;
+
+  /// Who is in which photo, for everything that shows or edits people. Code
+  /// which finds and groups the faces itself keeps using [instance].
+  static MLDataDB get people =>
+      isLocalGalleryMode ? localGalleryInstance : worker ?? instance;
+
   static Future<bool> hasLocalGalleryDatabase() async {
     final documentsDirectory = await getApplicationDocumentsDirectory();
     return File(
@@ -54,6 +83,7 @@ class MLDataDB {
   static Future<void> releaseVectorIndexes() async {
     await instance._releaseVectorIndexes();
     await localGalleryInstance._releaseVectorIndexes();
+    await workerScenes._releaseVectorIndexes();
   }
 
   Future<rust.MlStore>? _dbFuture;
@@ -79,7 +109,9 @@ class MLDataDB {
     final path = await _databasePath();
     _logger.info("Opening rust ML DB access: DB path $path");
     try {
-      return await rust.MlStore.open(path: path, precision: _precision);
+      return identical(this, workerScenes)
+          ? await rust.MlStore.openWorkerScenes(path: path)
+          : await rust.MlStore.open(path: path, precision: _precision);
     } on rust.MlDbError_Downgrade catch (e) {
       throw DatabaseDowngradeError(e.message);
     }
@@ -90,6 +122,8 @@ class MLDataDB {
 
   Future<rust.VectorStorage> vectorStorage() async =>
       (await store).vectorStorage();
+
+  Future<bool> exists() async => File(await _databasePath()).exists();
 
   Future<int> databaseSize() async {
     final path = await _databasePath();

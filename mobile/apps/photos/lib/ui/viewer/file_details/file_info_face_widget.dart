@@ -205,9 +205,7 @@ class _FileInfoFaceWidgetState extends State<FileInfoFaceWidget> {
   }
 
   Future<void> _routeToPersonOrClusterPage() async {
-    final mlDataDB = isLocalGalleryMode
-        ? MLDataDB.localGalleryInstance
-        : MLDataDB.instance;
+    final mlDataDB = MLDataDB.people;
     if (!isLocalGalleryMode && widget.person != null) {
       await Navigator.of(context).push(
         MaterialPageRoute(

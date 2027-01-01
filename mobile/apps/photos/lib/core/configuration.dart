@@ -57,6 +57,7 @@ import 'package:photos/services/photos_contacts_service.dart';
 import 'package:photos/services/search_service.dart';
 import 'package:photos/services/sync/sync_service.dart';
 import 'package:photos/services/video_preview_service.dart';
+import "package:photos/services/worker_scenes_service.dart";
 import 'package:photos/settings/local_settings.dart';
 import 'package:photos/src/rust/third_party/ente_frb_lib/lock.dart' as lock;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -280,6 +281,7 @@ class Configuration implements LockScreenHost, AccountSettingsHost {
     await MemorySharesDB.instance.clearTable();
     await PhotoReviewDB.instance.clearTable();
     await MLDataDB.instance.clearTable();
+    await WorkerScenesService.instance.clear();
     await UploadLocksDB.instance.clearTable();
     await TrashDB.instance.clearTable();
     try {

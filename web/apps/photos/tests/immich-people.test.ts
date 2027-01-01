@@ -64,6 +64,19 @@ const project = (...rows: LocalUserEntity[]) =>
     projectImmichPeople(readImmichIndex(rows), library());
 
 describe("Synced People", () => {
+    test("faces and details from newer apps change nothing here", () => {
+        const plain = project(person(a, [1, 2]), person(b, [3]));
+        const newer = project(
+            person(a, [1, 2], { faces: [[1, [0, 0, 50000, 50000], 90, 1]] }),
+            person(b, [3]),
+            edit(a, { birthDate: "1990-02-28" }),
+            edit(a, { birthDate: null }, 3),
+            edit(b, { isMe: true }),
+            edit(b, { hideFromMemories: true }),
+        );
+        expect(newer).toEqual(plain);
+    });
+
     test("requires an exact namespace on both profiles and edits", () => {
         for (const namespace of [
             undefined,

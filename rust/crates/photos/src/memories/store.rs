@@ -7,6 +7,7 @@ use super::output::SmartMemories;
 use super::people::shows_unnamed_clusters;
 use crate::ml_db::{MlDb, try_file_id_from_face_id};
 use crate::ml_store::{Error, FillState, Index, MlStore, Result};
+use crate::recognized::RecognizedFace;
 
 const NAMED_FACE_WEIGHT: u32 = 10;
 const OTHER_FACE_WEIGHT: u32 = 1;
@@ -47,9 +48,17 @@ fn load_ml_inputs<'s>(store: &'s MlStore, request: &MemoriesRequest) -> Result<M
         face_ids,
         file_ids_hidden_from_memories,
     } = named_faces(db, request)?;
-    let (face_counts, face_weights) = face_counts_and_weights(db, &face_ids)?;
+    let (mut face_counts, mut face_weights) = face_counts_and_weights(db, &face_ids)?;
+    if let Some(faces) = &request.recognized_faces {
+        // The index keeps describing photos without any recognized person.
+        for (file_id, (count, weight)) in recognized_counts_and_weights(faces, &face_ids) {
+            face_counts.insert(file_id, count);
+            face_weights.insert(file_id, weight);
+        }
+    }
     drop(face_ids);
-    let unnamed_clusters = if shows_unnamed_clusters(request) {
+    let unnamed_clusters = if request.recognized_faces.is_none() && shows_unnamed_clusters(request)
+    {
         unnamed_clusters(db, request)?
     } else {
         Vec::new()
@@ -88,7 +97,7 @@ fn named_faces(db: &MlDb, request: &MemoriesRequest) -> Result<NamedFaces> {
         face_ids: HashSet::new(),
         file_ids_hidden_from_memories: HashSet::new(),
     };
-    db.for_each_person_face_id(|person_id, face_id| {
+    let add = |person_id: String, face_id: String| {
         if request.shows_specials && hidden_person_ids.contains(person_id.as_str()) {
             faces
                 .file_ids_hidden_from_memories
@@ -102,8 +111,37 @@ fn named_faces(db: &MlDb, request: &MemoriesRequest) -> Result<NamedFaces> {
                 .extend(try_file_id_from_face_id(&face_id));
             faces.face_ids.insert(face_id);
         }
-    })?;
+    };
+    match &request.recognized_faces {
+        Some(recognized) => {
+            let mut add = add;
+            for face in recognized {
+                add(face.person_id.clone(), face.face_id.clone());
+            }
+        }
+        None => db.for_each_person_face_id(add)?,
+    }
     Ok(faces)
+}
+
+fn recognized_counts_and_weights(
+    faces: &[RecognizedFace],
+    named_face_ids: &HashSet<String>,
+) -> HashMap<i64, (u32, u32)> {
+    let mut photos: HashMap<i64, (u32, u32)> = HashMap::new();
+    for face in faces {
+        let Some(file_id) = face.file_id() else {
+            continue;
+        };
+        let (count, weight) = photos
+            .entry(file_id)
+            .or_insert((face.faces_in_photo, face.faces_in_photo * OTHER_FACE_WEIGHT));
+        *count = face.faces_in_photo.max(*count);
+        if named_face_ids.contains(&face.face_id) {
+            *weight += NAMED_FACE_WEIGHT - OTHER_FACE_WEIGHT;
+        }
+    }
+    photos
 }
 
 fn face_counts_and_weights(
@@ -169,6 +207,7 @@ mod tests {
     };
     use crate::ml_db::{CLIP_EMBEDDING_DIMENSIONS, ClipEmbedding, FaceRow};
     use crate::ml_store::{CLUSTER_CENTROID_DIMENSIONS, Error, FillState, Index, MlStore};
+    use crate::recognized::RecognizedFace;
 
     fn face(face_id: &str) -> FaceRow {
         FaceRow {
@@ -363,6 +402,97 @@ mod tests {
                 face_count: 2,
                 file_ids: HashSet::from([1, 4]),
             }]
+        );
+    }
+
+    #[test]
+    fn recognized_people_replace_the_index_and_keep_its_other_photos() {
+        let (_directory, store) = library();
+        let recognized = |face_id: &str, person_id: &str, faces_in_photo| RecognizedFace {
+            face_id: face_id.to_string(),
+            person_id: person_id.to_string(),
+            faces_in_photo,
+            blur: 200.0,
+        };
+        let request = MemoriesRequest {
+            people: vec![person("worker-alice")],
+            people_hidden_from_memories: vec!["worker-bob".to_string()],
+            recognized_faces: Some(vec![
+                recognized("1_0_0_50000_50000", "worker-alice", 2),
+                recognized("3_0_0_50000_50000", "worker-bob", 1),
+                recognized("9_0_0_50000_50000", "worker-alice", 2),
+                recognized("9_50000_0_90000_50000", "unnamed", 2),
+            ]),
+            shows_specials: true,
+            shows_unnamed_people: true,
+            ..MemoriesRequest::default()
+        };
+
+        let inputs = load_ml_inputs(&store, &request).unwrap();
+
+        assert_eq!(
+            inputs.people.person_file_ids,
+            HashMap::from([("worker-alice".to_string(), HashSet::from([1, 9]))])
+        );
+        assert_eq!(
+            inputs.people.file_ids_hidden_from_memories,
+            HashSet::from([3])
+        );
+        assert!(inputs.people.unnamed_clusters.is_empty());
+        assert_eq!(
+            inputs.people.face_counts,
+            HashMap::from([(1, 2), (2, 1), (3, 1), (4, 1), (5, 1), (9, 2)])
+        );
+        assert_eq!(
+            inputs.face_weights,
+            HashMap::from([(1, 11), (2, 1), (3, 1), (4, 1), (5, 1), (9, 11)])
+        );
+    }
+
+    #[test]
+    fn recognized_people_get_birthday_stories_with_you() {
+        let (_directory, store) = library();
+        let face = |file_id: i64, person_id: &str, left: i64| RecognizedFace {
+            face_id: format!("{file_id}_{left}_0_{}_40000", left + 30_000),
+            person_id: person_id.to_string(),
+            faces_in_photo: if file_id > 20 { 2 } else { 1 },
+            blur: 200.0,
+        };
+        let request = MemoriesRequest {
+            files: files_on(1, "2024-05-02", 40),
+            people: vec![
+                MemoryPerson {
+                    birth_date: Some(crate::memories::LocalDate::new(1996, 11, 2)),
+                    ..person("worker-alice")
+                },
+                person("worker-me"),
+            ],
+            me_person_id: Some("worker-me".to_string()),
+            recognized_faces: Some(
+                (1..=40)
+                    .map(|id| face(id, "worker-alice", 0))
+                    .chain((21..=40).map(|id| face(id, "worker-me", 50_000)))
+                    .collect(),
+            ),
+            ..MemoriesRequest::default()
+        };
+
+        let birthdays: HashSet<_> = memories(&store, &request)
+            .into_iter()
+            .filter_map(|memory| match memory.kind {
+                MemoryKind::People(people) if people.person_id == "worker-alice" => people
+                    .birthday
+                    .map(|birthday| (format!("{:?}", people.memory_type), birthday.new_age)),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(
+            birthdays,
+            HashSet::from([
+                ("Spotlight".to_string(), 30),
+                ("YouAndThem".to_string(), 30)
+            ])
         );
     }
 

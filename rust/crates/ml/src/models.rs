@@ -5,6 +5,7 @@ pub(crate) enum Model {
     FaceEmbedding,
     ClipImage,
     ClipText,
+    SceneText,
     PetFaceDetection,
     PetFaceEmbeddingDog,
     PetFaceEmbeddingCat,
@@ -21,6 +22,7 @@ impl Model {
         Self::FaceEmbedding,
         Self::ClipImage,
         Self::ClipText,
+        Self::SceneText,
         Self::PetFaceDetection,
         Self::PetFaceEmbeddingDog,
         Self::PetFaceEmbeddingCat,
@@ -51,6 +53,7 @@ impl Model {
             Self::FaceEmbedding => "faceEmbeddingModelPath",
             Self::ClipImage => "clipImageModelPath",
             Self::ClipText => "clipTextModelPath",
+            Self::SceneText => "sceneTextModelPath",
             Self::PetFaceDetection => "petFaceDetectionModelPath",
             Self::PetFaceEmbeddingDog => "petFaceEmbeddingDogModelPath",
             Self::PetFaceEmbeddingCat => "petFaceEmbeddingCatModelPath",
@@ -66,6 +69,7 @@ impl Model {
             Self::FaceEmbedding => "face-embedding",
             Self::ClipImage => "clip-image",
             Self::ClipText => "clip-text",
+            Self::SceneText => "scene-text",
             Self::PetFaceDetection => "pet-face-detection",
             Self::PetFaceEmbeddingDog => "pet-face-embedding-dog",
             Self::PetFaceEmbeddingCat => "pet-face-embedding-cat",
@@ -80,6 +84,7 @@ impl Model {
             Self::FaceDetection | Self::FaceEmbedding => " is required when runFaces is true",
             Self::ClipImage => " is required when runClip is true",
             Self::ClipText => " is required when running clip text",
+            Self::SceneText => " is required when searching a worker's scenes",
             Self::PetFaceDetection | Self::PetBodyDetection => " is required when runPets is true",
             Self::PetFaceEmbeddingDog
             | Self::PetFaceEmbeddingCat
@@ -96,6 +101,7 @@ pub struct ModelPaths {
     pub face_embedding: String,
     pub clip_image: String,
     pub clip_text: String,
+    pub scene_text: String,
     pub pet_face_detection: String,
     pub pet_face_embedding_dog: String,
     pub pet_face_embedding_cat: String,
@@ -111,6 +117,7 @@ impl ModelPaths {
             Model::FaceEmbedding => &self.face_embedding,
             Model::ClipImage => &self.clip_image,
             Model::ClipText => &self.clip_text,
+            Model::SceneText => &self.scene_text,
             Model::PetFaceDetection => &self.pet_face_detection,
             Model::PetFaceEmbeddingDog => &self.pet_face_embedding_dog,
             Model::PetFaceEmbeddingCat => &self.pet_face_embedding_cat,
@@ -126,6 +133,7 @@ impl ModelPaths {
             Model::FaceEmbedding => &mut self.face_embedding,
             Model::ClipImage => &mut self.clip_image,
             Model::ClipText => &mut self.clip_text,
+            Model::SceneText => &mut self.scene_text,
             Model::PetFaceDetection => &mut self.pet_face_detection,
             Model::PetFaceEmbeddingDog => &mut self.pet_face_embedding_dog,
             Model::PetFaceEmbeddingCat => &mut self.pet_face_embedding_cat,
@@ -161,7 +169,7 @@ fn indexing_model_is_enabled(
         | Model::PetBodyDetection
         | Model::PetBodyEmbeddingDog
         | Model::PetBodyEmbeddingCat => run_pets,
-        Model::ClipText => false,
+        Model::ClipText | Model::SceneText => false,
     }
 }
 
@@ -193,6 +201,7 @@ mod tests {
             face_embedding: "face-embedding.onnx".to_string(),
             clip_image: "clip-image.onnx".to_string(),
             clip_text: "clip-text.onnx".to_string(),
+            scene_text: "scene-text.onnx".to_string(),
             pet_face_detection: "pet-face-detection.onnx".to_string(),
             pet_face_embedding_dog: "pet-face-embedding-dog.onnx".to_string(),
             pet_face_embedding_cat: "pet-face-embedding-cat.onnx".to_string(),
@@ -205,6 +214,7 @@ mod tests {
             (Model::FaceEmbedding, "face-embedding.onnx"),
             (Model::ClipImage, "clip-image.onnx"),
             (Model::ClipText, "clip-text.onnx"),
+            (Model::SceneText, "scene-text.onnx"),
             (Model::PetFaceDetection, "pet-face-detection.onnx"),
             (Model::PetFaceEmbeddingDog, "pet-face-embedding-dog.onnx"),
             (Model::PetFaceEmbeddingCat, "pet-face-embedding-cat.onnx"),
@@ -227,15 +237,16 @@ mod tests {
     }
 
     #[test]
-    fn indexing_catalog_contains_every_model_except_clip_text_once() {
+    fn indexing_catalog_contains_every_model_except_the_text_ones_once() {
         let indexes = Model::INDEXING
             .into_iter()
             .map(Model::index)
             .collect::<HashSet<_>>();
 
-        assert_eq!(indexes.len(), Model::COUNT - 1);
+        let text = [Model::ClipText, Model::SceneText];
+        assert_eq!(indexes.len(), Model::COUNT - text.len());
         for model in Model::ALL {
-            assert_eq!(indexes.contains(&model.index()), model != Model::ClipText);
+            assert_eq!(indexes.contains(&model.index()), !text.contains(&model));
         }
     }
 

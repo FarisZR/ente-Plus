@@ -106,6 +106,7 @@ pub(super) fn request_at(now: &str, files: Vec<RewindFile>) -> RewindRequest {
         files,
         people: Vec::new(),
         me_person_id: None,
+        recognized_faces: None,
         just_clustered: true,
     }
 }

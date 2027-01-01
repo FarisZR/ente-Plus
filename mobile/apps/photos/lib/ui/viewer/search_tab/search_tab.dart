@@ -11,14 +11,11 @@ import "package:photos/models/search/index_of_indexed_stack.dart";
 import "package:photos/models/search/search_result.dart";
 import "package:photos/models/search/search_types.dart";
 import "package:photos/service_locator.dart";
-import "package:photos/services/immich_people_service.dart";
 import "package:photos/states/all_sections_examples_state.dart";
 import "package:photos/theme/ente_theme.dart";
 import "package:photos/ui/components/banners/ml_progress_banner.dart";
 import "package:photos/ui/rewind/entry/rewind_search_ticket.dart";
 import "package:photos/ui/rituals/rituals_banner.dart";
-import "package:photos/ui/viewer/people/immich/immich_people_page.dart";
-import "package:photos/ui/viewer/people/immich/immich_widgets.dart";
 import "package:photos/ui/viewer/search/result/no_result_widget.dart";
 import "package:photos/ui/viewer/search/search_suggestions.dart";
 import "package:photos/ui/viewer/search/search_widget.dart";
@@ -270,9 +267,8 @@ class _AllSearchSectionsState extends State<AllSearchSections> {
           List<GenericSearchResult> examplesFor(SectionType type) =>
               resultsBySection[type]! as List<GenericSearchResult>;
 
-          final immich = snapshot.data!.immich;
           final hasSurfacedFaces =
-              immich != null || resultsBySection[SectionType.face]!.isNotEmpty;
+              resultsBySection[SectionType.face]!.isNotEmpty;
           final sectionWidgets = [
             const RewindSearchTicket(),
             hasSurfacedFaces
@@ -285,17 +281,7 @@ class _AllSearchSectionsState extends State<AllSearchSections> {
                       isOnSearchTab: widget.isOnSearchTab,
                     ),
                   ),
-            if (immich != null)
-              ImmichDirectoryBuilder(
-                service: ImmichPeopleService.instance,
-                initial: immich,
-                fallback: const SizedBox.shrink(),
-                builder: (directory) => ImmichPeopleSection(
-                  directory: directory,
-                  resultLimit: widget.previewLimits.faceResults,
-                ),
-              )
-            else if (hasGrantedMLConsent)
+            if (hasGrantedMLConsent)
               PeopleSection(
                 examples: examplesFor(SectionType.face),
                 resultLimit: widget.previewLimits.faceResults,

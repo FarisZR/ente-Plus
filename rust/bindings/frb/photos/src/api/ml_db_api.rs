@@ -586,6 +586,30 @@ impl MlStore {
         })
     }
 
+    /// For what an Enhanced People worker recognized in the photos.
+    pub fn open_worker_scenes(path: String) -> Result<MlStore, MlDbError> {
+        let store = ml_store::MlStore::open_with_precision(path, VectorPrecision::Int8)?;
+        Ok(Self {
+            inner: store.with_worker_scenes(),
+        })
+    }
+
+    pub fn missing_scene_records(
+        &self,
+        published: HashMap<String, i64>,
+    ) -> Result<Vec<String>, MlDbError> {
+        Ok(self.inner.missing_scene_records(&published)?)
+    }
+
+    pub fn put_scene_record(
+        &self,
+        id: String,
+        updated_at: i64,
+        record: String,
+    ) -> Result<u32, MlDbError> {
+        Ok(self.inner.put_scene_record(&id, updated_at, &record)? as u32)
+    }
+
     pub fn rewrite_vectors(&self, max_rows: u32) -> Result<VectorRewrite, MlDbError> {
         let max_rows = NonZeroUsize::new(max_rows as usize).unwrap_or(NonZeroUsize::MIN);
         Ok(self.inner.rewrite_vectors(max_rows)?.into())

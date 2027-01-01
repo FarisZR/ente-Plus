@@ -156,7 +156,7 @@ impl InferenceBackend for LiteRtBackend {
                 providers.push(LiteRtProvider::Cpu);
                 providers
             }
-            ExecutionMode::CpuOnly => vec![LiteRtProvider::Cpu],
+            ExecutionMode::CpuOnly | ExecutionMode::CpuInteractive => vec![LiteRtProvider::Cpu],
         }
     }
 

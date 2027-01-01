@@ -69,10 +69,14 @@ pub fn compute_rewind(
 pub fn rewind_has_enough_ml(
     year: i32,
     files: &[RewindCoverageFile],
+    needs_faces: bool,
     store: &MlStore,
 ) -> Result<bool> {
     Ok(has_enough_ml(library::ml_coverage_for_year(
-        year, files, store,
+        year,
+        files,
+        needs_faces,
+        store,
     )?))
 }
 
@@ -106,7 +110,9 @@ pub fn encode_rewind_request(request: &RewindRequest) -> Result<Vec<u8>> {
 
 pub fn rewind_badge_signals(request: &RewindRequest, store: Option<&MlStore>) -> Result<String> {
     let library = Library::of_year(request)?;
-    let ml_coverage = store.map(|store| library.ml_coverage(store)).transpose()?;
+    let ml_coverage = store
+        .map(|store| library.ml_coverage(request, store))
+        .transpose()?;
     let people = store
         .map(|store| People::load(request, &library, store))
         .transpose()?;
@@ -141,6 +147,7 @@ mod tests {
         CLIP_EMBEDDING_DIMENSIONS, CLIP_ML_VERSION, ClipEmbedding, FACE_ML_VERSION, FaceRow,
     };
     use crate::ml_store::{CLUSTER_CENTROID_DIMENSIONS, MlStore};
+    use crate::recognized::RecognizedFace;
 
     const AFTER_NEW_YEAR: &str = "2027-01-02T10:00:00";
 
@@ -468,12 +475,12 @@ mod tests {
             let state = compute_rewind(&request, Some(&store), None, None).unwrap();
             assert_eq!(state.ml_coverage, Some(count as f32 / 10.0));
             assert_eq!(
-                rewind_has_enough_ml(request.year, &coverage_files, &store).unwrap(),
+                rewind_has_enough_ml(request.year, &coverage_files, true, &store).unwrap(),
                 expected,
             );
         }
         let (_directory, store) = indexed_store([]);
-        assert!(rewind_has_enough_ml(request.year, &[], &store).unwrap());
+        assert!(rewind_has_enough_ml(request.year, &[], true, &store).unwrap());
     }
 
     #[test]
@@ -939,6 +946,46 @@ mod tests {
             .collect();
         assert_eq!(racers, ["alice", "bob", "carol"]);
         assert!(state.ml_chapters_pending);
+    }
+
+    #[test]
+    fn recognized_people_race_instead_of_the_indexed_ones() {
+        let (_directory, store) = indexed_store(1..=80);
+        appear(&store, "stale", Some("stale"), 1..=80);
+        let mut request = request_at(BEFORE_NEW_YEAR, daily_photos(1, "2026-01-01T12:00:00", 80));
+        request.people = vec![
+            person("alice"),
+            person("bob"),
+            person("carol"),
+            person("secret"),
+        ];
+        request.people[3].is_hidden_from_memories = true;
+        request.recognized_faces = Some(
+            (1..=80)
+                .map(|file_id| RecognizedFace {
+                    face_id: format!("{file_id}_20000_20000_60000_60000"),
+                    person_id: ["alice", "bob", "carol", "secret"][(file_id as usize - 1) / 20]
+                        .into(),
+                    faces_in_photo: 1,
+                    blur: 200.0,
+                })
+                .collect(),
+        );
+
+        let state = compute_rewind(&request, Some(&store), None, None).unwrap();
+
+        let RewindStatus::Ready { report } = &state.status else {
+            panic!("{:?}", state.status);
+        };
+        let race = report.people_race.as_ref().unwrap();
+        let racers: Vec<&str> = race
+            .people
+            .iter()
+            .map(|racer| racer.person_id.as_str())
+            .collect();
+        assert_eq!(racers, ["alice", "bob", "carol"]);
+        let shown = report.file_ids();
+        assert!(shown.iter().all(|file_id| *file_id <= 60), "{shown:?}");
     }
 
     #[test]

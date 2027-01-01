@@ -2545,6 +2545,7 @@ dependencies = [
  "env_logger",
  "flate2",
  "futures-util",
+ "image",
  "jpeg-encoder",
  "keyring",
  "mockito",

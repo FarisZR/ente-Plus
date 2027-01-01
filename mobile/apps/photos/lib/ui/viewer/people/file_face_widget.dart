@@ -108,9 +108,7 @@ class _FileFaceWidgetState extends State<FileFaceWidget> {
       return widget.faceCrop;
     }
     try {
-      final mlDataDB = isLocalGalleryMode
-          ? MLDataDB.localGalleryInstance
-          : MLDataDB.instance;
+      final mlDataDB = MLDataDB.people;
       int? recentFileID;
       if (isLocalGalleryMode) {
         final localId = widget.file.localID;

@@ -10,7 +10,6 @@ class FaceFilterChip extends StatelessWidget {
   final bool isApplied;
   final double? avatarSize;
   final Object? retryKey;
-  final Widget? avatar;
 
   const FaceFilterChip({
     required this.personId,
@@ -20,21 +19,18 @@ class FaceFilterChip extends StatelessWidget {
     required this.isApplied,
     this.avatarSize,
     this.retryKey,
-    this.avatar,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
     return FilterChipComponent(
-      avatar:
-          avatar ??
-          PersonFaceWidget(
-            personId: personId,
-            clusterID: clusterId,
-            useFullFile: false,
-            retryKey: retryKey,
-          ),
+      avatar: PersonFaceWidget(
+        personId: personId,
+        clusterID: clusterId,
+        useFullFile: false,
+        retryKey: retryKey,
+      ),
       state: isApplied
           ? FilterChipComponentState.selected
           : FilterChipComponentState.unselected,

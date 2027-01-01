@@ -20,7 +20,8 @@ use ente_core::crypto::Key;
 use ente_vecdb::VecDb;
 
 use crate::db::{self, Connection};
-use crate::ml_db::{MlDb, VectorPrecision};
+use crate::ml_db::{CLIP_EMBEDDING_DIMENSIONS, MlDb, VectorPrecision};
+use crate::scenes::{self, Feature};
 
 pub use clip_scan::{ClipQuery, ClipSimilarity};
 pub use cluster_averages::MeanSuggestion;
@@ -62,6 +63,7 @@ pub struct MlStore {
     db: MlDb,
     locks: Arc<lock::Locks>,
     indexes: [index::Slot; Index::ALL.len()],
+    worker_scenes: bool,
 }
 
 impl MlStore {
@@ -103,7 +105,27 @@ impl MlStore {
             locks: lock::for_database(db_path),
             indexes: Index::ALL
                 .map(|index| index::Slot::new(index, db_path, &db_stem, index_key.clone())),
+            worker_scenes: false,
         })
+    }
+
+    /// The photos in this store were recognized by the worker's larger model.
+    pub fn with_worker_scenes(self) -> Self {
+        Self {
+            worker_scenes: true,
+            ..self
+        }
+    }
+
+    /// The text to compare this store's photos with, for one that is built
+    /// into Ente.
+    pub(crate) fn theme(
+        &self,
+        feature: Feature,
+        text: &[i8; CLIP_EMBEDDING_DIMENSIONS],
+    ) -> [i8; CLIP_EMBEDDING_DIMENSIONS] {
+        let worker = self.worker_scenes.then(|| scenes::theme(feature, text));
+        worker.flatten().unwrap_or(*text)
     }
 
     pub fn db(&self) -> &MlDb {

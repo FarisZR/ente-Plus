@@ -65,6 +65,28 @@ In validation, the client received 213 source groups and 14 reversible links. Th
 
 - [Immich](https://docs.immich.app/features/facial-recognition/) starts with minimum confidence 0.70, maximum recognition distance 0.42 and three matching faces to establish an identity. Some photos may stay unassigned. The worker does not turn every detection into a new profile.
 - The [additional pass](../../rust/crates/photos/src/immich/consolidation.rs) scores an unnamed group against established profiles with at least three photos. It requires a normalized group-center distance of at most 0.42 for a one- or two-photo fragment, or 0.32 for two larger groups, and a lead of at least 0.065 over the next candidate. Groups sharing a photo are ineligible. Incomplete groups and invalid vectors are skipped.
-- Suggested links are reversible. The worker leaves Immich's groups in place and sends an optional target ID inside the encrypted record. Raw face vectors stay on the worker host. The clients respect saved corrections and refuse conflicting links. Use **Separate groups** on Android or **People changes** on the web or desktop to undo a link.
+- Suggested links are reversible. The worker leaves Immich's groups in place and sends an optional target ID inside the encrypted record. Raw face vectors stay on the worker host. The clients respect saved corrections and refuse conflicting links. Use the suggestions in a person's gallery on Android or **People changes** on the web or desktop to undo a link.
 
 For a new library, start with the defaults and inspect several recurring people before considering [Immich's tuning guide](https://docs.immich.app/guides/better-facial-clusters/). Losing the private Immich database or rebuilding groups under different IDs can make saved corrections inapplicable.
+
+## Scene recognition
+
+The worker describes photos with SigLIP 2 SO400M (`ViT-SO400M-16-SigLIP2-384__webli`), a far larger model than Ente's own MobileCLIP-S2, which has to fit on a phone. It takes about 7 CPU seconds per photo.
+
+The first table uses 4,000 public test photos. The second uses 1,300 of them and includes Google's EmbeddingGemma 2 at 140 tokens per photo.
+
+| | MobileCLIP-S2 | SigLIP 2 |
+| --- | --- | --- |
+| Photo is the first result for its caption | 54% | 63% |
+| Photo is in the first ten results | 88% | 92% |
+| Screenshots found, of 120 | 71 | 116 |
+| Business cards found, of 100 | 90 | 100 |
+
+| | MobileCLIP-S2 | SigLIP 2 | EmbeddingGemma 2 |
+| --- | --- | --- | --- |
+| Photo is the first result for a sentence | 72% | 76% | 81% |
+| Single words (mean average precision) | 0.36 | 0.39 | 0.36 |
+
+EmbeddingGemma 2 understands whole sentences best. It is no better than Ente's model at single words, and weaker than SigLIP 2 at receipts, business cards and telling near-duplicates apart, which Discover, memories and similar photos depend on. Immich 4.0.1 cannot run it either.
+
+The app stores 511 numbers of one byte per photo, which fit Ente's existing index. Ente's built-in themes have a counterpart in the new model that selects about as many photos. See [the tools](../plus/scenes/README.md). Regular Ente apps cannot read these results and keep their own.

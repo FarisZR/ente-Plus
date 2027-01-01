@@ -1,1 +1,2 @@
 - The optional `ente photos immich` worker now syncs Enhanced People through stock self-hosted Ente. Use `ente photos enhanced-people export` and `restore` for account-encrypted profiles, portraits and corrections.
+- `ente photos immich` now also publishes where each face is, includes videos and photos shared by others and, with `--scenes`, publishes what each photo shows.

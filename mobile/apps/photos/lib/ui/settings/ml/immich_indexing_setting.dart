@@ -2,6 +2,8 @@ import "package:ente_components/ente_components.dart";
 import "package:ente_components/hugeicons.dart";
 import "package:ente_strings/ente_strings.dart";
 import "package:material_ui/material_ui.dart";
+import "package:photos/core/event_bus.dart";
+import "package:photos/events/people_changed_event.dart";
 import "package:photos/services/immich_people_service.dart";
 import "package:photos/settings/local_settings.dart";
 
@@ -19,8 +21,8 @@ class ImmichIndexingSetting extends StatelessWidget {
   final VoidCallback onChanged;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: people,
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: Bus.instance.on<PeopleChangedEvent>(),
     builder: (context, _) => FutureBuilder<bool>(
       future: people.hasWorkerIndex(),
       builder: (context, snapshot) {

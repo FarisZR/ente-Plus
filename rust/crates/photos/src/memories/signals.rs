@@ -19,7 +19,7 @@ impl<'m> Signals<'m> {
     pub(super) fn load(ml: &'m MlInputs<'_>) -> Result<Self> {
         let nostalgia = ml
             .clip
-            .matches(&query(&NOSTALGIA), ANY_SIMILARITY)?
+            .matches(&query(&ml.clip.theme(&NOSTALGIA)), ANY_SIMILARITY)?
             .into_iter()
             .collect();
         Ok(Self {
@@ -35,7 +35,8 @@ impl<'m> Signals<'m> {
         embedding: &TextEmbedding,
         min_similarity: f32,
     ) -> Result<Vec<(i64, f32)>> {
-        self.clip.matches(&query(embedding), min_similarity)
+        self.clip
+            .matches(&query(&self.clip.theme(embedding)), min_similarity)
     }
 
     pub(super) fn screenshots(&self) -> Result<HashSet<i64>> {

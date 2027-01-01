@@ -9,6 +9,8 @@ import "package:ente_ui/components/loading_widget.dart";
 import "package:logging/logging.dart";
 import "package:material_ui/material_ui.dart";
 import "package:photos/core/event_bus.dart";
+import "package:photos/db/ml/db.dart";
+import "package:photos/db/ml/worker_faces_db.dart";
 import "package:photos/events/people_sort_order_change_event.dart";
 import "package:photos/models/ml/face/person.dart";
 import "package:photos/models/search/generic_search_result.dart";
@@ -630,6 +632,9 @@ class _MergeClustersToPersonPageState extends State<MergeClustersToPersonPage> {
         .toSet();
     if (personIds.isEmpty) {
       return {};
+    }
+    if (MLDataDB.people case final WorkerFacesDB worker) {
+      return worker.similarities(seedClusterId, personIds);
     }
     return FaceDistances.instance.maxSimilaritiesToPersons(
       seedClusterId,

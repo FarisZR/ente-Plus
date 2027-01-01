@@ -112,9 +112,10 @@ impl<'r> Library<'r> {
         LocalDate::of_local_time(today).month.unsigned_abs() as usize - 1
     }
 
-    pub(super) fn ml_coverage(&self, store: &MlStore) -> Result<f32> {
+    pub(super) fn ml_coverage(&self, request: &RewindRequest, store: &MlStore) -> Result<f32> {
         coverage(
             store,
+            request.needs_indexed_faces(),
             self.files
                 .iter()
                 .map(|file| (file.id(), file.file.file_type)),
@@ -128,6 +129,7 @@ impl<'r> Library<'r> {
     ) -> Result<f32> {
         coverage(
             store,
+            request.needs_indexed_faces(),
             request
                 .files
                 .iter()
@@ -140,6 +142,7 @@ impl<'r> Library<'r> {
 pub(super) fn ml_coverage_for_year(
     year: i32,
     files: &[RewindCoverageFile],
+    needs_faces: bool,
     store: &MlStore,
 ) -> Result<f32> {
     let files = files_in_year(
@@ -148,7 +151,11 @@ pub(super) fn ml_coverage_for_year(
         |file| file.id,
         |file| file.local_time,
     );
-    coverage(store, files.map(|(file, _)| (file.id, file.file_type)))
+    coverage(
+        store,
+        needs_faces,
+        files.map(|(file, _)| (file.id, file.file_type)),
+    )
 }
 
 fn files_in_year<T>(
@@ -176,13 +183,19 @@ fn file_ids_before(request: &RewindRequest, time: i64) -> HashSet<i64> {
         .collect()
 }
 
-fn coverage(store: &MlStore, files: impl Iterator<Item = (i64, RewindFileType)>) -> Result<f32> {
+fn coverage(
+    store: &MlStore,
+    needs_faces: bool,
+    files: impl Iterator<Item = (i64, RewindFileType)>,
+) -> Result<f32> {
     let mut indexable: Vec<i64> = files
         .filter_map(|(id, file_type)| (file_type != RewindFileType::Other).then_some(id))
         .collect();
     indexable.sort_unstable();
     indexable.dedup();
-    let covered = store.db().count_fully_indexed_files(&indexable)?;
+    let covered = store
+        .db()
+        .count_fully_indexed_files(&indexable, needs_faces)?;
     if indexable.is_empty() {
         return Ok(1.0);
     }

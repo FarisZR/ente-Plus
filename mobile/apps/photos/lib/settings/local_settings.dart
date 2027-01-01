@@ -78,6 +78,7 @@ class LocalSettings {
   static const kPhotoGridSize = "photo_grid_size";
   static const _kisMLLocalIndexingEnabled = "ls.ml_local_indexing";
   static const _kPauseNativeFaces = "ls.immich.pause_native_faces";
+  static const _kUseWorkerScenes = "ls.immich.use_worker_scenes";
   static const _kLocalGalleryMLLocalIndexingEnabled =
       "ls.offline_ml_local_indexing";
   static const kRateUsShownCount = "rate_us_shown_count";
@@ -479,6 +480,12 @@ class LocalSettings {
 
   Future<void> setPauseNativeFaces(bool value) async {
     await _prefs.setBool(_kPauseNativeFaces, value);
+  }
+
+  bool get useWorkerScenes => _prefs.getBool(_kUseWorkerScenes) ?? false;
+
+  Future<void> setUseWorkerScenes(bool value) async {
+    await _prefs.setBool(_kUseWorkerScenes, value);
   }
 
   Future<bool> toggleLocalMLIndexing() async {

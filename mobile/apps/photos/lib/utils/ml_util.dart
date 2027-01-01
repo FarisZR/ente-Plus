@@ -175,12 +175,21 @@ Future<IndexStatus> getIndexStatus() async {
     final useImmich = await useImmichForFaces(
       localGallery ? MLMode.localGallery : MLMode.enteGallery,
     );
-    final indexedFileKeys = useImmich
-        ? IndexingCoverage(
-            clip: await mlDataDB.clipIndexedFileWithVersion(),
-            pets: petActive ? await mlDataDB.petIndexedFileIds() : null,
-          ).completeIDs
-        : await mlDataDB.getFullyIndexedFileIds(includePets: petActive);
+    final bool Function(int) isIndexed;
+    if (useImmich) {
+      final coverage = IndexingCoverage(
+        clip: MLDataDB.useWorkerScenes
+            ? null
+            : await mlDataDB.clipIndexedFileWithVersion(),
+        pets: petActive ? await mlDataDB.petIndexedFileIds() : null,
+      );
+      isIndexed = (id) => !coverage.pending(id);
+    } else {
+      final indexedFileKeys = await mlDataDB.getFullyIndexedFileIds(
+        includePets: petActive,
+      );
+      isIndexed = indexedFileKeys.contains;
+    }
     int total = 0;
     int indexed = 0;
     if (localGallery) {
@@ -207,7 +216,7 @@ Future<IndexStatus> getIndexStatus() async {
           continue;
         }
         total++;
-        if (indexedFileKeys.contains(localIntId)) {
+        if (isIndexed(localIntId)) {
           indexed++;
         }
       }
@@ -217,7 +226,7 @@ Future<IndexStatus> getIndexStatus() async {
         for (final row in [...visible, ...hidden]) row.uploadedFileID,
       ];
       total = fileIDs.length;
-      indexed = fileIDs.where(indexedFileKeys.contains).length;
+      indexed = fileIDs.where(isIndexed).length;
     }
     final hasWifiEnabled = await canUseHighBandwidth();
     _logger.info(
@@ -315,7 +324,9 @@ Future<_OnlineMLIndexingCandidates> _getOnlineFilesForMlIndexingCandidates({
       localSettings.isMLLocalIndexingEnabled;
   final coverage = IndexingCoverage(
     faces: useImmich ? null : await mlDataDB.faceIndexedFileIds(),
-    clip: await mlDataDB.clipIndexedFileWithVersion(),
+    clip: useImmich && MLDataDB.useWorkerScenes
+        ? null
+        : await mlDataDB.clipIndexedFileWithVersion(),
     pets: petEnabled ? await mlDataDB.petIndexedFileIds() : null,
   );
 

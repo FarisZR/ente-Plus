@@ -8,6 +8,7 @@ use once_cell::sync::Lazy;
 
 use crate::{
     background_priority::{BackgroundPool, run_at_background_priority},
+    clip::release_words,
     error::{MlError, MlResult},
     inference::{
         self, ActiveSession, EngineKind, GpuOptions, GpuPrecision, InferenceSession, ProviderUsage,
@@ -262,6 +263,8 @@ impl MlRuntime {
 
     fn release_clip_text(&self) {
         self.model(Model::ClipText).release_residency();
+        self.model(Model::SceneText).release_residency();
+        release_words();
     }
 }
 
@@ -316,6 +319,7 @@ fn default_execution_mode(model: Model) -> inference::ExecutionMode {
         }
         // Accelerators heavily partition the quantized CLIP text graph.
         Model::ClipText => inference::ExecutionMode::CpuOnly,
+        Model::SceneText => inference::ExecutionMode::CpuInteractive,
         // Pet models have device-specific FP16 failures.
         Model::PetFaceDetection
         | Model::PetFaceEmbeddingDog

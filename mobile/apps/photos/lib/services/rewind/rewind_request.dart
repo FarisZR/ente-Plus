@@ -11,6 +11,7 @@ import "package:photos/models/ml/face/person.dart";
 import "package:photos/models/social/reaction.dart";
 import "package:photos/service_locator.dart";
 import "package:photos/services/collections_service.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/machine_learning/face_ml/person/person_service.dart";
 import "package:photos/services/memories/memory_sources.dart";
 import "package:photos/services/rewind/rewind_edition.dart";
@@ -18,8 +19,7 @@ import "package:photos/services/search_service.dart";
 import "package:photos/src/rust/api/rewind_api.dart" as rust;
 import "package:photos/utils/contact_string_util.dart";
 
-bool get rewindUsesMl =>
-    hasGrantedMLConsent && localSettings.isMLLocalIndexingEnabled;
+bool get rewindUsesMl => hasMlIndex;
 
 const _screenshotName = "screenshot";
 const _reactionPageSize = 1000;
@@ -56,6 +56,9 @@ Future<rust.RewindRequest> buildRewindRequest(
                     normalizeContactLinkEmail(person.data.email) == email,
               )
               ?.remoteID,
+    recognizedFaces: persons.isEmpty && !rewindUsesMl
+        ? null
+        : await recognizedFaces(),
     justClustered: justClustered,
   );
 }

@@ -11,7 +11,6 @@ import "package:photos/events/tab_changed_event.dart";
 import "package:photos/models/home_tab.dart";
 import "package:photos/models/search/index_of_indexed_stack.dart";
 import "package:photos/models/search/search_result.dart";
-import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/search_query_service.dart";
 import "package:photos/services/search_service.dart";
 import "package:photos/ui/viewer/search/search_suffix_icon_widget.dart";
@@ -77,7 +76,6 @@ class SearchWidgetState extends State<SearchWidget> {
       }
     });
 
-    ImmichPeopleService.instance.addListener(_peopleChanged);
     textController.addListener(textControllerListener);
 
     textController.text = query;
@@ -113,7 +111,6 @@ class SearchWidgetState extends State<SearchWidget> {
     focusNode.dispose();
     _tabChangedEvent?.cancel();
     _tabDoubleTapEvent?.cancel();
-    ImmichPeopleService.instance.removeListener(_peopleChanged);
     textController.removeListener(textControllerListener);
     textController.dispose();
     _clearAndUnfocusSearchBar.cancel();
@@ -132,12 +129,6 @@ class SearchWidgetState extends State<SearchWidget> {
       return;
     }
     backNotifier.value = shouldConsume;
-  }
-
-  void _peopleChanged() {
-    if (textController.text.trim().isEmpty) return;
-    _lastRequestedQuery = null;
-    unawaited(textControllerListener());
   }
 
   Future<void> textControllerListener() async {

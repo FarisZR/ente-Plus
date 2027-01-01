@@ -6,7 +6,10 @@ use ente_ml::{
     error::MlError,
     indexing, types,
 };
-use ente_photos::ml_commit::{Indexed, IndexedFace};
+use ente_photos::{
+    ml_commit::{Indexed, IndexedFace},
+    scenes,
+};
 use flutter_rust_bridge::{frb, spawn_blocking_with};
 
 #[cfg(any(feature = "flutter", frb_expand))]
@@ -155,6 +158,8 @@ impl MlAnalysis {
 #[derive(Clone, Debug)]
 pub struct RunClipTextRequest {
     pub text: String,
+    /// To search photos which a worker recognized, not this device.
+    pub worker_scenes: bool,
     pub assets_dir: String,
 }
 
@@ -243,24 +248,42 @@ pub async fn analyze_image_rust(req: AnalyzeImageRequest) -> Result<MlAnalysis, 
 
 pub async fn run_clip_text_rust(req: RunClipTextRequest) -> Result<RunClipTextResult, RustMlError> {
     let store = AssetStore::new(&req.assets_dir);
-    let paths = assets::ensure_clip_text(&store, Path::new(&req.assets_dir)).await?;
+    let worker_scenes = req.worker_scenes;
+    let paths = if worker_scenes {
+        assets::ensure_scene_text(&store, Path::new(&req.assets_dir)).await?
+    } else {
+        assets::ensure_clip_text(&store, Path::new(&req.assets_dir)).await?
+    };
     let shared_req = indexing::RunClipTextRequest {
         text: req.text,
         model_path: paths.model.to_string_lossy().into_owned(),
         vocab_path: paths.vocab.to_string_lossy().into_owned(),
     };
+    let run = move || {
+        if !worker_scenes {
+            return indexing::run_clip_text(shared_req).map(|result| result.embedding);
+        }
+        let result = indexing::run_scene_text(shared_req)?;
+        scenes::search(&result.embedding)
+            .ok_or_else(|| MlError::Postprocess("unexpected scene text embedding".to_string()))
+    };
 
-    spawn_blocking_with(move || indexing::run_clip_text(shared_req), ())
+    spawn_blocking_with(run, ())
         .await
         .map_err(task_error)?
-        .map(|result| RunClipTextResult {
-            embedding: result
-                .embedding
-                .into_iter()
-                .map(|value| value as f64)
-                .collect(),
+        .map(|embedding| RunClipTextResult {
+            embedding: embedding.into_iter().map(f64::from).collect(),
         })
         .map_err(RustMlError::from)
+}
+
+pub async fn download_scene_text(assets_dir: String) -> Result<(), RustMlError> {
+    assets::ensure_scene_text(&AssetStore::new(&assets_dir), Path::new(&assets_dir)).await?;
+    Ok(())
+}
+
+pub fn is_scene_text_downloaded(assets_dir: String) -> bool {
+    assets::is_scene_text_downloaded(&AssetStore::new(&assets_dir))
 }
 
 pub fn tokenize_clip_text_rust(text: String, vocab_path: String) -> Result<Vec<i32>, String> {

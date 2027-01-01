@@ -15,6 +15,16 @@ class ClipVectorDB {
   static final localGalleryInstance = ClipVectorDB._(
     MLDataDB.localGalleryInstance,
   );
+  static final workerScenesInstance = ClipVectorDB._(MLDataDB.workerScenes);
+
+  /// The same choice as [MLDataDB.scenes].
+  static ClipVectorDB get scenes => of(MLDataDB.scenes);
+
+  static ClipVectorDB of(MLDataDB db) =>
+      [localGalleryInstance, workerScenesInstance].firstWhere(
+        (index) => identical(index._mlDataDB, db),
+        orElse: () => instance,
+      );
 
   Future<bool> isReady() async {
     try {

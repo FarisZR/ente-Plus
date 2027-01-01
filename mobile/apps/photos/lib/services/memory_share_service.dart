@@ -897,7 +897,7 @@ class MemoryShareService {
     final faceEntries = await Future.wait(
       uniqueFileIDs.map((fileID) async {
         try {
-          final faces = await MLDataDB.instance.getFacesForGivenFileID(fileID);
+          final faces = await MLDataDB.people.getFacesForGivenFileID(fileID);
           return MapEntry(fileID, faces ?? const <FaceWithoutEmbedding>[]);
         } catch (e, s) {
           _logger.warning(

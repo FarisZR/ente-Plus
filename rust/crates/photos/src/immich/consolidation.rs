@@ -1,9 +1,9 @@
 //! A second, reversible pass over the groups Immich created. This does not
-//! change Immich's assignments. Only a group ID, never a vector, leaves the
-//! trusted worker in the encrypted profile.
+//! change Immich's assignments. Only group IDs, distances and the number of a
+//! part, never a face vector, leave the trusted worker in the encrypted profile.
 use std::collections::{HashMap, HashSet};
 
-use super::Person;
+use super::{Person, index::closest};
 
 const DIMENSIONS: usize = 512;
 const MIN_ANCHOR_PHOTOS: usize = 3;
@@ -12,6 +12,10 @@ const MIN_ANCHOR_PHOTOS: usize = 3;
 const MAX_FRAGMENT_DISTANCE: f32 = 0.42;
 const MAX_GROUP_DISTANCE: f32 = 0.32;
 const AMBIGUITY_MARGIN: f32 = 0.065;
+// Immich joins faces closer than 0.42. One unclear face is enough to connect
+// two people, so what only such faces hold together counts as another part.
+const MAX_PART_DISTANCE: f32 = 0.35;
+const MIN_PART_FACES: usize = 3;
 
 /// The centroid of the normalized, visible faces of one Immich group.
 pub struct Centroid {
@@ -43,11 +47,93 @@ struct Anchor<'a> {
     center: &'a [f32],
 }
 
+/// Everything the clients need to know about how profiles relate.
+pub fn relate(people: &mut [Person], centroids: &HashMap<String, Centroid>) {
+    suggest_merges(people, centroids);
+    let centers: Vec<Option<&[f32]>> = people
+        .iter()
+        .map(|person| {
+            let center = centroids.get(&person.source_id)?;
+            valid(center, person).then_some(&*center.center)
+        })
+        .collect();
+    let similar: Vec<_> = people
+        .iter()
+        .zip(&centers)
+        .map(|(person, center)| {
+            let Some(center) = center else {
+                return Vec::new();
+            };
+            let distances = people.iter().zip(&centers).filter_map(|(other, theirs)| {
+                let distance = (distance(center, (*theirs)?) * 1000.0).round().max(0.0);
+                (other.source_id != person.source_id)
+                    .then(|| (other.source_id.clone(), distance as u32))
+            });
+            closest(&person.similar, distances.collect())
+        })
+        .collect();
+    for (person, similar) in people.iter_mut().zip(similar) {
+        person.similar = similar;
+    }
+}
+
+/// Groups the faces of one profile by closer resemblance than Immich asks
+/// for, largest part first. Small remainders join the part they are closest to.
+pub fn parts(faces: &[Vec<f32>]) -> Vec<u32> {
+    let mut root: Vec<usize> = (0..faces.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    for a in 0..faces.len() {
+        for b in 0..a {
+            if find(&mut root, a) != find(&mut root, b)
+                && distance(&faces[a], &faces[b]) <= MAX_PART_DISTANCE
+            {
+                let (a, b) = (find(&mut root, a), find(&mut root, b));
+                root[a.max(b)] = a.min(b);
+            }
+        }
+    }
+    let roots: Vec<usize> = (0..faces.len()).map(|i| find(&mut root, i)).collect();
+    let mut sizes: HashMap<usize, usize> = HashMap::new();
+    for &root in &roots {
+        *sizes.entry(root).or_default() += 1;
+    }
+    let mut large: Vec<usize> = sizes
+        .iter()
+        .filter(|&(_, &size)| size >= MIN_PART_FACES)
+        .map(|(&root, _)| root)
+        .collect();
+    large.sort_unstable_by_key(|root| (std::cmp::Reverse(sizes[root]), *root));
+    if large.len() < 2 {
+        return vec![0; faces.len()];
+    }
+    let number: HashMap<usize, u32> = large.into_iter().zip(0..).collect();
+    (0..faces.len())
+        .map(|face| {
+            if let Some(&part) = number.get(&roots[face]) {
+                return part;
+            }
+            let candidates = (0..faces.len()).filter_map(|other| {
+                let part = *number.get(&roots[other])?;
+                Some((distance(&faces[face], &faces[other]), part))
+            });
+            candidates
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map_or(0, |(_, part)| part)
+        })
+        .collect()
+}
+
 /// Propose direct, high-confidence links to established profiles, keeping
 /// every source profile addressable for undo. When previously linked groups
 /// grow, retain their direction instead of flipping identities on a size tie.
 /// A newly observed joint photo or ambiguous match revokes the suggestion.
-pub fn suggest_merges(people: &mut [Person], centroids: &HashMap<String, Centroid>) {
+fn suggest_merges(people: &mut [Person], centroids: &HashMap<String, Centroid>) {
     let mut order: Vec<_> = (0..people.len()).collect();
     order.sort_unstable_by_key(|&index| {
         let person = &people[index];
@@ -117,6 +203,8 @@ mod tests {
             avatar: String::new(),
             avatar_mime: String::new(),
             avatar_file_id: None,
+            faces: Vec::new(),
+            similar: Vec::new(),
             suggested_merge_into: None,
         }
     }
@@ -126,6 +214,46 @@ mod tests {
         center[0] = angle.cos();
         center[1] = angle.sin();
         Centroid { photos: n, center }
+    }
+
+    #[test]
+    fn neighbors_are_listed_closest_first_without_joining_anyone() {
+        let mut people = [
+            person("a", &[1, 2, 3]),
+            person("b", &[1, 5, 6]),
+            person("c", &[1, 7]),
+            person("d", &[8]),
+            person("incomplete", &[9]),
+        ];
+        let vectors = HashMap::from([
+            ("a".into(), prototype(3, 0.0)),
+            ("b".into(), prototype(3, 0.8)),
+            ("c".into(), prototype(2, 0.5)),
+            ("d".into(), prototype(1, 3.0)),
+            ("incomplete".into(), prototype(2, 0.0)),
+        ]);
+        relate(&mut people, &vectors);
+        assert_eq!(people[0].similar, [("c".into(), 122), ("b".into(), 303)]);
+        assert_eq!(people[1].similar, [("c".into(), 45), ("a".into(), 303)]);
+        assert!(people[3].similar.is_empty());
+        assert!(people[4].similar.is_empty());
+        assert!(people.iter().all(|p| p.suggested_merge_into.is_none()));
+    }
+
+    #[test]
+    fn a_profile_falls_apart_where_only_one_unclear_face_connects_it() {
+        let faces = |angles: &[f32]| -> Vec<Vec<f32>> {
+            angles.iter().map(|&a| prototype(1, a).center).collect()
+        };
+        // Immich would join all of these through the face in the middle: it
+        // is 0.36 away from both sides, which are themselves unrelated.
+        let mixed = [1.76, 0.0, 0.1, 0.88, 1.77, 0.2, 1.78, 0.3];
+        assert_eq!(parts(&faces(&mixed)), [1, 0, 0, 0, 1, 0, 1, 0]);
+        // Gradual changes, such as a child growing up, stay together.
+        let years: Vec<f32> = (0..30).map(|i| i as f32 * 0.1).collect();
+        assert_eq!(parts(&faces(&years)), [0; 30]);
+        assert_eq!(parts(&faces(&[0.0, 2.0])), [0, 0]);
+        assert!(parts(&[]).is_empty());
     }
 
     #[test]

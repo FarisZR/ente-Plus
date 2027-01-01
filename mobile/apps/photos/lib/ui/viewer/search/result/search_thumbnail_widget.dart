@@ -7,8 +7,6 @@ import "package:photos/models/search/search_types.dart";
 import "package:photos/ui/viewer/file/hero_image.dart";
 import 'package:photos/ui/viewer/file/no_thumbnail_widget.dart';
 import 'package:photos/ui/viewer/file/thumbnail_widget.dart';
-import "package:photos/ui/viewer/people/immich/immich_person_page.dart";
-import "package:photos/ui/viewer/people/immich/immich_widgets.dart";
 import 'package:photos/ui/viewer/people/person_face_widget.dart';
 import "package:photos/ui/viewer/search/contact_avatar_widget.dart";
 
@@ -41,16 +39,8 @@ class _SearchThumbnailWidgetState extends State<SearchThumbnailWidget> {
         widget.searchResult?.type() == ResultType.location ||
         widget.searchResult?.type() == ResultType.locationSuggestion;
     final result = widget.searchResult;
-    if (result is ImmichSearchResult) {
-      return ImmichAvatar(result.person, widget.file, widget.size);
-    }
-    // A media picker copies results after limiting them to allowed files.
-    // These results no longer carry a worker portrait or a native face ID.
     final isPerson =
-        result is GenericSearchResult &&
-        result.type() == ResultType.faces &&
-        (result.params[kPersonParamID] != null ||
-            result.params[kClusterParamId] != null);
+        result is GenericSearchResult && result.type() == ResultType.faces;
     final hasCover =
         isLocation || isPerson || result?.type() == ResultType.magic;
     return Hero(
@@ -75,10 +65,13 @@ class _SearchThumbnailWidgetState extends State<SearchThumbnailWidget> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(widget.borderRadius),
           child: widget.file != null
-              ? isPerson
+              ? (widget.searchResult != null &&
+                        widget.searchResult!.type() == ResultType.faces)
                     ? PersonFaceWidget(
-                        personId: result.params[kPersonParamID],
-                        clusterID: result.params[kClusterParamId],
+                        personId: (widget.searchResult as GenericSearchResult)
+                            .params[kPersonParamID],
+                        clusterID: (widget.searchResult as GenericSearchResult)
+                            .params[kClusterParamId],
                       )
                     : ThumbnailWidget(widget.file!)
               : const NoThumbnailWidget(addBorder: false),

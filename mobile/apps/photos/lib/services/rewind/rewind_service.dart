@@ -23,6 +23,7 @@ import "package:photos/main.dart" show isIOSBackgroundRefresh, isProcessBg;
 import "package:photos/service_locator.dart";
 import "package:photos/services/app_lifecycle_service.dart";
 import "package:photos/services/collections_service.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/memories/memory_music_service.dart";
 import "package:photos/services/notification_service.dart";
 import "package:photos/services/rewind/rewind_asset_store.dart";
@@ -287,6 +288,7 @@ class RewindService {
       return await rust.rewindHasEnoughMl(
         year: RewindEdition.year,
         files: await buildRewindCoverageFiles(),
+        needsFaces: !ImmichPeopleService.instance.isActive,
         store: await _mlStore,
       );
     } catch (e, s) {
@@ -627,9 +629,7 @@ class RewindService {
     return computed;
   }
 
-  Future<MlStore> get _mlStore =>
-      (isLocalGalleryMode ? MLDataDB.localGalleryInstance : MLDataDB.instance)
-          .store;
+  Future<MlStore> get _mlStore => MLDataDB.scenes.store;
 
   int? get _owner =>
       isLocalGalleryMode ? 0 : Configuration.instance.getUserID();

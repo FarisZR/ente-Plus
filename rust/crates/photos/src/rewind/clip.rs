@@ -9,6 +9,7 @@ use crate::face_clustering::dot;
 use crate::ml_db::CLIP_EMBEDDING_DIMENSIONS;
 use crate::ml_db::vector_encoding::decode_clip_vector;
 use crate::ml_store::MlStore;
+use crate::scenes::Feature;
 
 const SCAN_PAGE: NonZeroUsize = NonZeroUsize::new(1000).unwrap();
 
@@ -110,8 +111,9 @@ impl Clip {
         let (min_id, mut max_id) = ids.fold((first_id, first_id), |(min, max), id| {
             (min.min(id), max.max(id))
         });
-        let colour_queries = COLOURS.map(|colour| unit(colour.embedding()));
-        let subject_queries = SUBJECTS.map(|subject| unit(subject.embedding()));
+        let theme = |text| unit(&store.theme(Feature::Rewind, text));
+        let colour_queries = COLOURS.map(|colour| theme(colour.embedding()));
+        let subject_queries = SUBJECTS.map(|subject| theme(subject.embedding()));
         loop {
             let page = store
                 .db()
@@ -185,6 +187,7 @@ pub(super) mod tests {
     use crate::rewind::input::{RewindFileType, RewindVisibility};
     use crate::rewind::library::Library;
     use crate::rewind::report::RewindColour;
+    use crate::scenes::{Feature, example};
 
     pub(in crate::rewind) fn colour_vector(colour: RewindColour) -> Vec<f32> {
         unit(colour.embedding())
@@ -261,6 +264,30 @@ pub(super) mod tests {
         let red = colour_vector(RewindColour::CherryBomb);
         assert!((similarities.colours[0] - dot(&food, &red) as f32).abs() < 1e-3);
         assert!([2, 3, 4, 5].iter().all(|&id| clip.get(id).is_none()));
+    }
+
+    #[test]
+    fn every_query_finds_its_photo_in_a_store_of_the_worker() {
+        let files = daily_photos(1, "2026-01-01T10:00:00", 23);
+        let (_directory, store) = store();
+        let store = store.with_worker_scenes();
+        let queries = COLOURS
+            .map(RewindColour::embedding)
+            .into_iter()
+            .chain(SUBJECTS.map(Subject::embedding));
+        for (file, query) in files.iter().zip(queries) {
+            add_clip(&store, file.id, &example(Feature::Rewind, query));
+        }
+        let request = request(files);
+        let clip = Clip::load(&Library::of_year(&request).unwrap(), &store).unwrap();
+
+        for (id, position) in (1..).zip(0..COLOURS.len()) {
+            let colours = clip.get(id).unwrap().colours;
+            assert!(colours.iter().all(|&other| other <= colours[position]));
+        }
+        for (id, subject) in (11..).zip(SUBJECTS) {
+            assert!(clip.get(id).unwrap().matches(subject));
+        }
     }
 
     #[test]

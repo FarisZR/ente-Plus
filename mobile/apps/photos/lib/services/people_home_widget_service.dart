@@ -203,7 +203,8 @@ class PeopleHomeWidgetService {
   }
 
   Future<String> _calculateHash(List<String> peopleIds) async {
-    return await entityService.getHashForIds(peopleIds);
+    final entities = PersonService.worker?.entityService ?? entityService;
+    return await entities.getHashForIds(peopleIds);
   }
 
   Future<bool> _hasAnyBlockers() async {

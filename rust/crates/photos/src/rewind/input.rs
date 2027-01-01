@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::recognized::RecognizedFace;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RewindRequest {
     pub year: i32,
@@ -9,8 +11,17 @@ pub struct RewindRequest {
     pub files: Vec<RewindFile>,
     pub people: Vec<RewindPerson>,
     pub me_person_id: Option<String>,
+    /// Replaces the people in the ML index when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recognized_faces: Option<Vec<RecognizedFace>>,
     #[serde(default)]
     pub just_clustered: bool,
+}
+
+impl RewindRequest {
+    pub(super) fn needs_indexed_faces(&self) -> bool {
+        self.recognized_faces.is_none()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

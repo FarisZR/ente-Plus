@@ -54,7 +54,7 @@ class SimilarImagesService {
     bool forceRefresh,
   ) async {
     final w = (kDebugMode ? EnteWatch('getSimilarFiles') : null)?..start();
-    final mlDataDB = MLDataDB.instance;
+    final mlDataDB = MLDataDB.scenes;
     _logger.info("Checking migration and filling clip vector DB");
     await mlDataDB.checkMigrateFillClipVectorDB();
     w?.log("checkMigrateFillClipVectorDB");
@@ -225,7 +225,7 @@ class SimilarImagesService {
       return existingGroups;
     }
 
-    final extended = await ClipVectorDB.instance.extendSimilarGroups(
+    final extended = await ClipVectorDB.scenes.extendSimilarGroups(
       candidates,
       groups: [
         for (final group in existingGroups)
@@ -272,7 +272,7 @@ class SimilarImagesService {
   ) async {
     _logger.info("Performing full search for similar files");
     final w = (kDebugMode ? EnteWatch('getSimilarFiles') : null)?..start();
-    final groups = await ClipVectorDB.instance.similarGroups(
+    final groups = await ClipVectorDB.scenes.similarGroups(
       candidates,
       maxDistance: distanceThreshold,
       exact: exact,

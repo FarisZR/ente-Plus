@@ -30,7 +30,7 @@ Future<Uint8List?> buildContactPhotoAttachmentBytesFromFace({
 Future<Uint8List?> buildContactPhotoAttachmentBytesFromPerson(
   PersonEntity person,
 ) async {
-  final faceIds = await MLDataDB.instance.getFaceIDsForPersonOrderedByScore(
+  final faceIds = await MLDataDB.people.getFaceIDsForPersonOrderedByScore(
     person.remoteID,
   );
   return _buildContactPhotoAttachmentBytesFromFaceGroup(
@@ -43,7 +43,7 @@ Future<Uint8List?> buildContactPhotoAttachmentBytesFromPerson(
 Future<Uint8List?> buildContactPhotoAttachmentBytesFromCluster(
   String clusterID,
 ) async {
-  final faceIds = await MLDataDB.instance.getFaceIDsForClusterOrderedByScore(
+  final faceIds = await MLDataDB.people.getFaceIDsForClusterOrderedByScore(
     clusterID,
   );
   return _buildContactPhotoAttachmentBytesFromFaceGroup(
@@ -89,7 +89,7 @@ Future<Uint8List?> _buildContactPhotoAttachmentBytesFromFaceGroup({
     return null;
   }
 
-  final face = await MLDataDB.instance.getCoverFaceForPerson(
+  final face = await MLDataDB.people.getCoverFaceForPerson(
     recentFileID: sourceFile.uploadedFileID!,
     avatarFaceId: faceId,
     personID: personID,

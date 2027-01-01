@@ -42,8 +42,7 @@ class MemoryLaneService {
 
   final Logger _logger = Logger("MemoryLaneService");
   final MemoryLaneCacheService _cacheService = MemoryLaneCacheService.instance;
-  MLDataDB get _mlDataDB =>
-      isLocalGalleryMode ? MLDataDB.localGalleryInstance : MLDataDB.instance;
+  MLDataDB get _mlDataDB => MLDataDB.people;
   final FilesDB _filesDB = FilesDB.instance;
   final OfflineFilesDB _offlineFilesDB = OfflineFilesDB.instance;
   final TaskQueue<_TimelineRequest, void> _precomputeQueue = TaskQueue(
@@ -65,6 +64,7 @@ class MemoryLaneService {
   final Map<String, _TimelineRequest> _pendingRequests = {};
   final Set<String> _cropReadinessInFlight = {};
   Set<String> _topNClusters = {};
+  MLDataDB? _recomputedFrom;
 
   bool __isFeatureEnabled = false;
   // TODO: this should be removed, but flagService does not fire MLConsentChangedEvent on remote flags sync
@@ -105,6 +105,7 @@ class MemoryLaneService {
     if (!isFeatureEnabled) {
       return;
     }
+    _recomputedFrom = _mlDataDB;
     final List<PersonEntity> persons = [];
     if (!isLocalGalleryMode) {
       if (!PersonService.isInitialized) {
@@ -407,6 +408,9 @@ class MemoryLaneService {
     }
     if (event.type != PeopleEventType.syncDone) {
       unawaited(_processPeopleChange(event));
+    } else if (!identical(_recomputedFrom, _mlDataDB)) {
+      // A trusted worker took over, and its people have other faces.
+      unawaited(_queueFullRecompute());
     }
   }
 
@@ -483,7 +487,8 @@ class MemoryLaneService {
     }
 
     if (birthDateChanged) {
-      schedulePersonRecompute(person.remoteID);
+      // Apply a date that was just entered, even right after a recompute.
+      schedulePersonRecompute(person.remoteID, force: true);
       return;
     }
 

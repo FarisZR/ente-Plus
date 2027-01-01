@@ -10,7 +10,6 @@ import "package:photos/gateways/entity/entity_gateway.dart";
 import "package:photos/gateways/entity/models/data.dart";
 import "package:photos/gateways/entity/models/key.dart";
 import "package:photos/gateways/entity/models/type.dart";
-import "package:photos/models/file/file.dart";
 import "package:photos/models/immich_people.dart";
 import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/people_entity_store.dart";
@@ -174,7 +173,7 @@ void main() {
     () async {
       museum.put("profile", 1, _profile);
       await sync();
-      expect(museum.reads, [(0, 500)]);
+      expect(museum.reads, [(0, 100)]);
       expect((await files.peopleCursor(42)).time, 1);
       expect((await files.peopleCursor(7)).time, 0);
       expect(await store.hasProfile(42), isTrue);
@@ -194,14 +193,14 @@ void main() {
         ImmichEdit.rename(_source, "Earlier").toJson(),
       );
       await sync();
-      expect(museum.reads.last, (0, 500));
+      expect(museum.reads.last, (0, 100));
       final rows = await store.read(42);
       expect(rows.length, 5);
       expect(rows.every((row) => row.type == EntityType.person), isTrue);
-      final index = ImmichPeople.resolve(rows, 42, {1, 2})!;
-      expect(index.visible.single.name, "佐藤");
-      expect(index.visible.single.fileIDs, {1});
-      expect(index.visible.single.excluded, {2});
+      final index = ImmichPeople.resolve(rows, 42)!;
+      expect(index.persons.values.single.name, "佐藤");
+      expect(index.fileToClusters.keys, {1});
+      expect(index.excluded[_source], {2});
     },
   );
 
@@ -324,6 +323,39 @@ void main() {
     expect(await store.read(42), isEmpty);
   });
 
+  test("an updated app fetches the edits its older version skipped", () async {
+    await (await files.sqliteAsyncDB).execute(
+      "INSERT INTO entities (id, ownerID, type, data, updatedAt) "
+      "VALUES (?, ?, ?, ?, ?)",
+      ["ente-plus.people.cursor.2/42", 42, "ente-plus.people.cursor.2", "2", 2],
+    );
+    museum.put("faces", 1, {
+      "namespace": "ente-plus.index",
+      "v": 1,
+      "kind": "faces",
+      "faces": [
+        [
+          9,
+          [0, 0, 5, 5],
+          80,
+          1,
+          0,
+        ],
+      ],
+      "noFaces": [7],
+    });
+    museum.put("worker", 1, _profile);
+    museum.put("born", 2, ImmichEdit.birthDate(_source, "1990-02-28").toJson());
+    await sync();
+    expect(museum.reads.first.$1, 0);
+    final rows = await store.read(42);
+    expect(rows, hasLength(3));
+    final people = ImmichPeople.resolve(rows, 42)!;
+    expect(people.persons.values.single.birthDate, "1990-02-28");
+    expect(people.isAnalyzed(9), isTrue);
+    expect(people.isAnalyzed(7), isTrue);
+  });
+
   test(
     "a new app session works offline without trusting a stale stock cursor",
     () async {
@@ -333,13 +365,15 @@ void main() {
       final service = ImmichPeopleService(
         entities: () => store,
         owner: () => 42,
-        visibleFiles: () async => {1: EnteFile()..uploadedFileID = 1},
+        nativePeople: () async => const [],
+        nativeSyncTime: () => 0,
+        activate: (_, _) {},
+        onSwitch: () {},
       );
-      addTearDown(service.dispose);
       expect(await service.sync(), isFalse);
-      final person = (await service.read())!.people.visible.single;
-      expect(person.name, "Šárka");
-      expect(person.fileIDs, {1});
+      final people = (await service.read())!;
+      expect(people.persons.values.single.name, "Šárka");
+      expect(people.fileToClusters.keys, {1, 2});
       expect(museum.keyReads, 1);
       museum.failAt = null;
       museum.remove("worker", 2);
@@ -359,7 +393,7 @@ void main() {
       expect(museum.keyReads, 1);
       museum.put("late", 50, ImmichEdit.rename(_source, "Alex").toJson());
       await sync();
-      expect(museum.reads.last, (49, 500));
+      expect(museum.reads.last, (49, 100));
       expect((await store.read(42)).length, 2);
       expect(museum.keyReads, 2);
       museum.rows.removeAt(0);
@@ -376,27 +410,27 @@ void main() {
       "the timestamp boundary is complete with Museum WITH TIES = $withTies",
       () async {
         museum.withTies = withTies;
-        for (var i = 1; i < 500; i++) {
+        for (var i = 1; i < 100; i++) {
           museum.remove("gone-$i", i);
         }
-        museum.remove("gone-boundary", 500);
-        museum.put("profile", 500, _profile);
-        museum.put("rename", 500, ImmichEdit.rename(_source, "Ana").toJson());
+        museum.remove("gone-boundary", 100);
+        museum.put("profile", 100, _profile);
+        museum.put("rename", 100, ImmichEdit.rename(_source, "Ana").toJson());
         await sync();
-        expect((await files.peopleCursor(42)).time, 500);
+        expect((await files.peopleCursor(42)).time, 100);
         expect((await store.read(42)).length, 2);
-        expect(museum.reads, [(0, 500), (withTies ? 500 : 499, 500)]);
+        expect(museum.reads, [(0, 100), (withTies ? 100 : 99, 100)]);
       },
     );
   }
 
   test("a full page of ties is retried at a larger limit", () async {
-    for (var i = 0; i < 500; i++) {
+    for (var i = 0; i < 100; i++) {
       museum.remove("gone-$i", 10);
     }
     museum.put("profile", 10, _profile);
     await sync();
-    expect(museum.reads, [(0, 500), (0, 5000)]);
+    expect(museum.reads, [(0, 100), (0, 5000)]);
     expect((await store.read(42)).single.id, "profile");
     expect((await files.peopleCursor(42)).time, 10);
   });
@@ -406,23 +440,23 @@ void main() {
       museum.remove("gone-$i", 10);
     }
     await expectLater(sync(), throwsStateError);
-    expect(museum.reads, [(0, 500), (0, 5000)]);
+    expect(museum.reads, [(0, 100), (0, 5000)]);
     expect((await files.peopleCursor(42)).time, 0);
   });
 
   test("a failed page is replayed after the last committed page", () async {
     museum.put("profile", 1, _profile);
-    for (var i = 2; i <= 500; i++) {
+    for (var i = 2; i <= 100; i++) {
       museum.remove("gone-$i", i);
     }
-    museum.failAt = 499;
+    museum.failAt = 99;
     await expectLater(sync(), throwsStateError);
-    expect((await files.peopleCursor(42)).time, 499);
+    expect((await files.peopleCursor(42)).time, 99);
     expect((await store.read(42)).single.id, "profile");
     museum.failAt = null;
-    museum.remove("profile", 501);
+    museum.remove("profile", 101);
     await sync();
-    expect((await files.peopleCursor(42)).time, 501);
+    expect((await files.peopleCursor(42)).time, 101);
     expect(await store.read(42), isEmpty);
   });
 

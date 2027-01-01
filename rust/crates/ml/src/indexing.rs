@@ -7,7 +7,7 @@ use crate::{
     background_priority::{BackgroundPool, run_at_background_priority},
     clip::{
         ClipImageInput, prepare_clip_image_input, run_clip_image, run_clip_text_query,
-        tokenize_clip_text as tokenize_clip_text_impl,
+        run_scene_text_query, tokenize_clip_text as tokenize_clip_text_impl,
     },
     decode::{self, decode_image_reusing},
     diagnostics::{AnalysisContext, AnalysisOperation, AnalysisStage, log_public_ml_error},
@@ -434,6 +434,22 @@ pub fn run_clip_text(req: RunClipTextRequest) -> MlResult<RunClipTextResult> {
     })();
     if let Err(error) = &result {
         log_public_ml_error("run_clip_text", error);
+    }
+    result
+}
+
+/// Like [`run_clip_text`], for photos which a worker recognized.
+pub fn run_scene_text(req: RunClipTextRequest) -> MlResult<RunClipTextResult> {
+    let mut model_paths = ModelPaths::default();
+    *model_paths.get_mut(Model::SceneText) = req.model_path;
+    let result = runtime::with_runtime(&model_paths, |runtime| {
+        let clip = run_scene_text_query(runtime, &req.text, &req.vocab_path)?;
+        Ok(RunClipTextResult {
+            embedding: clip.embedding,
+        })
+    });
+    if let Err(error) = &result {
+        log_public_ml_error("run_scene_text", error);
     }
     result
 }

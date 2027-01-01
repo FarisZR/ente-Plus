@@ -311,7 +311,7 @@ class _MemoryLaneBannerSectionState extends State<MemoryLaneBannerSection> {
     if (file == null) {
       return null;
     }
-    final faces = await MLDataDB.instance.getFacesForGivenFileID(entry.fileId);
+    final faces = await MLDataDB.people.getFacesForGivenFileID(entry.fileId);
     final FaceWithoutEmbedding? face = faces?.firstWhereOrNull(
       (candidate) => candidate.faceID == entry.faceId,
     );

@@ -182,7 +182,7 @@ class _MachineLearningSettingsPageState
         if (isLocalGalleryMode ||
             !localSettings.isMLLocalIndexingEnabled ||
             !localSettings.pauseNativeFaces ||
-            !ImmichPeopleService.instance.hasLocalIndex) ...[
+            !ImmichPeopleService.instance.isActive) ...[
           Text(
             context.strings.mlIndexingDescription,
             textAlign: TextAlign.left,
