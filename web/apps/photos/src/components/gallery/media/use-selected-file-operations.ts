@@ -33,8 +33,11 @@ import {
 } from "ente-new/photos/services/collection";
 import { updateFilesLocation } from "ente-new/photos/services/file";
 import {
+    canRemoveFilesFrom,
+    removeFilesFromPerson,
+} from "ente-new/photos/services/immich";
+import {
     addManualFileAssignmentsToPerson,
-    immichPeople,
     isMLEnabled,
 } from "ente-new/photos/services/ml";
 import type { PeopleState } from "ente-new/photos/services/ml/people";
@@ -106,17 +109,12 @@ export const useSelectedFileOperations = ({
         () => isMLEnabled() && namedPeople.length > 0,
         [namedPeople],
     );
-    const sourceId =
-        selected.context?.mode === "people" && peopleState?.immich
+    const shownPersonID =
+        selected.context?.mode === "people"
             ? selected.context.personID
             : undefined;
     const removeFromPerson = useCallback(() => {
-        if (!sourceId) return;
-        const changes = selectedFilesInView.map(({ id }) => ({
-            sourceId,
-            fileID: id,
-            excluded: true,
-        }));
+        if (!shownPersonID) return;
         showMiniDialog({
             title: t("remove_from_person"),
             message: t("remove_from_person_confirm"),
@@ -124,12 +122,15 @@ export const useSelectedFileOperations = ({
                 text: t("remove"),
                 color: "primary",
                 action: async () => {
-                    await immichPeople().edit(...changes);
+                    await removeFilesFromPerson(
+                        shownPersonID,
+                        selectedFilesInView.map(({ id }) => id),
+                    );
                     clearSelection();
                 },
             },
         });
-    }, [sourceId, selectedFilesInView, showMiniDialog, clearSelection]);
+    }, [shownPersonID, selectedFilesInView, showMiniDialog, clearSelection]);
     const { show: showFixCreationTime, props: fixCreationTimeVisibilityProps } =
         useModalVisibility();
     const { show: openEditLocation, props: editLocationVisibilityProps } =
@@ -389,7 +390,9 @@ export const useSelectedFileOperations = ({
     return {
         suppressContextSelectionBar,
         showAddPersonAction,
-        removeFromPerson: sourceId ? removeFromPerson : undefined,
+        removeFromPerson: canRemoveFilesFrom(shownPersonID)
+            ? removeFromPerson
+            : undefined,
         fixCreationTimeVisibilityProps,
         showEditLocation,
         showContextMenuAssignPerson,

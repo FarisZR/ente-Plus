@@ -4,7 +4,6 @@ import type { EnteFile } from "ente-media/file";
 import { fileCreationPhotoSortTime } from "ente-media/file-metadata";
 import { randomSample } from "ente-utils/array";
 import { computeNormalCollectionFilesFromSaved } from "../file";
-import type { ImmichCorrection } from "../immich/people";
 import {
     savedCGroups,
     updateOrCreateUserEntities,
@@ -35,29 +34,21 @@ export interface CGroupUserEntityData {
 }
 
 export type Person = (
-    | {
-          type: "cgroup";
-          cgroup: CGroup;
-          isHidden: boolean;
-          displayFaceID: string;
-      }
-    | { type: "cluster"; cluster: FaceCluster; displayFaceID: string }
-    | { type: "immich"; displayFaceID: undefined }
+    | { type: "cgroup"; cgroup: CGroup; isHidden: boolean }
+    | { type: "cluster"; cluster: FaceCluster }
 ) & {
     id: string;
     name: string | undefined;
     fileIDs: number[];
     isPinned: boolean;
     hideFromMemories: boolean;
+    displayFaceID: string;
     displayFaceFile: EnteFile;
-    avatarURL?: string;
 };
 
-export type CGroupPerson = Extract<Person, { type: "cgroup" }>;
+export type CGroupPerson = Exclude<Person, { type: "cluster" }>;
 
-export type ClusterPerson = Extract<Person, { type: "cluster" }>;
-
-export type ImmichPerson = Extract<Person, { type: "immich" }>;
+export type ClusterPerson = Exclude<Person, { type: "cgroup" }>;
 
 export type NamedPerson = Person & { name: string };
 
@@ -71,10 +62,8 @@ export interface PeopleState {
     visiblePeople: Person[];
     personByFaceID: Map<string, Person>;
     filesWithUnassignedFaces: Set<number>;
-    immich?: {
-        byID: Map<string, ImmichPerson>;
-        corrections: ImmichCorrection[];
-    };
+    /** For people who were recognized by the trusted worker. */
+    canMerge?: boolean;
 }
 
 export const reconstructPeopleState = async (): Promise<PeopleState> => {
@@ -112,8 +101,7 @@ export const reconstructPeopleState = async (): Promise<PeopleState> => {
                 return bt == at ? b.score - a.score : bt - at;
             });
 
-    type NativePerson = CGroupPerson | ClusterPerson;
-    type Interim = (NativePerson | undefined)[];
+    type Interim = (Person | undefined)[];
 
     const cgroups = await savedCGroups();
     const cgroupPeople: Interim = cgroups.map((cgroup) => {
@@ -202,7 +190,7 @@ export const reconstructPeopleState = async (): Promise<PeopleState> => {
 
     const sorted = (ps: Interim) =>
         ps
-            .filter((c): c is NativePerson => !!c)
+            .filter((c): c is Person => !!c)
             .sort((a, b) =>
                 a.isPinned == b.isPinned
                     ? b.fileIDs.length - a.fileIDs.length
@@ -260,9 +248,7 @@ export const filterNamedPeople = (people: Person[]): NamedPerson[] => {
     for (const person of people) {
         const name = person.name;
         if (name) {
-            // Search uses live portraits in the UI. Don't copy the image bytes
-            // into the worker and back on every keystroke.
-            namedPeople.push({ ...person, name, avatarURL: undefined });
+            namedPeople.push({ ...person, name });
         }
     }
     return namedPeople;

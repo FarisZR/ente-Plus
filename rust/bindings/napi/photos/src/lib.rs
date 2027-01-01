@@ -120,6 +120,25 @@ impl AssetStore {
             vocab_path: paths.vocab.to_string_lossy().into_owned(),
         })
     }
+
+    /// The text model for photos which a worker recognized.
+    #[napi]
+    pub async fn scene_text_model_paths(&self) -> Result<ClipTextModelPaths> {
+        let asset = assets::scene_text_asset();
+        self.inner
+            .download(
+                std::slice::from_ref(&asset),
+                |_| {},
+                ente_assets::download::CancellationToken::default(),
+            )
+            .await
+            .map_err(asset_error_to_napi)?;
+        let paths = assets::scene_text_paths(&self.inner);
+        Ok(ClipTextModelPaths {
+            model_path: paths.model.to_string_lossy().into_owned(),
+            vocab_path: paths.vocab.to_string_lossy().into_owned(),
+        })
+    }
 }
 
 #[napi(object)]
@@ -245,6 +264,7 @@ pub struct RunClipTextResult {
 
 pub struct RunClipTextTask {
     req: Option<shared_indexing::RunClipTextRequest>,
+    is_scene: bool,
 }
 
 impl Task for RunClipTextTask {
@@ -256,7 +276,12 @@ impl Task for RunClipTextTask {
             .req
             .take()
             .ok_or_else(|| Error::from_reason("Runtime: clip text task computed twice"))?;
-        shared_indexing::run_clip_text(req).map_err(|error| Error::from_reason(error.to_string()))
+        if self.is_scene {
+            shared_indexing::run_scene_text(req)
+        } else {
+            shared_indexing::run_clip_text(req)
+        }
+        .map_err(|error| Error::from_reason(error.to_string()))
     }
 
     fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
@@ -268,12 +293,23 @@ impl Task for RunClipTextTask {
 
 #[napi(ts_return_type = "Promise<RunClipTextResult>")]
 pub fn run_clip_text(req: RunClipTextRequest) -> AsyncTask<RunClipTextTask> {
+    run_text(req, false)
+}
+
+/// Like `runClipText`, for photos which a worker recognized.
+#[napi(ts_return_type = "Promise<RunClipTextResult>")]
+pub fn run_scene_text(req: RunClipTextRequest) -> AsyncTask<RunClipTextTask> {
+    run_text(req, true)
+}
+
+fn run_text(req: RunClipTextRequest, is_scene: bool) -> AsyncTask<RunClipTextTask> {
     AsyncTask::new(RunClipTextTask {
         req: Some(shared_indexing::RunClipTextRequest {
             text: req.text,
             model_path: req.model_path,
             vocab_path: req.vocab_path,
         }),
+        is_scene,
     })
 }
 
@@ -307,6 +343,8 @@ fn to_shared_model_paths(paths: &ModelPaths) -> SharedModelPaths {
         face_embedding: paths.face_embedding.clone(),
         clip_image: paths.clip_image.clone(),
         clip_text: paths.clip_text.clone(),
+        // Only searches use it, and those do not come with the other models.
+        scene_text: String::new(),
         pet_face_detection: paths.pet_face_detection.clone(),
         pet_face_embedding_dog: paths.pet_face_embedding_dog.clone(),
         pet_face_embedding_cat: paths.pet_face_embedding_cat.clone(),

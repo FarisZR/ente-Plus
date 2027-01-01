@@ -9,10 +9,7 @@ import type { HugeiconsIcon } from "@hugeicons/react";
 import LinkRoundedIcon from "@mui/icons-material/LinkRounded";
 import PlaceRoundedIcon from "@mui/icons-material/PlaceRounded";
 import { PseudoCollectionID } from "ente-new/photos/services/collection-summary";
-import {
-    isMLSupported,
-    peopleStateSnapshot,
-} from "ente-new/photos/services/ml";
+import { isMLEnabled, isMLSupported } from "ente-new/photos/services/ml";
 import { t } from "i18next";
 import type { ComponentProps, ComponentType } from "react";
 import { GallerySectionLayout } from "../navigation/GallerySectionLayout";
@@ -179,7 +176,7 @@ export const gallerySections = {
         rail: {
             label: () => t("people"),
             icon: User02Icon,
-            available: () => isMLSupported || !!peopleStateSnapshot()?.immich,
+            available: () => isMLSupported || isMLEnabled(),
             select: peopleSelection,
         },
     },

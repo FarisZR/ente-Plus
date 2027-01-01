@@ -88,7 +88,6 @@ import type { FaceCluster } from "ente-new/photos/services/ml/cluster";
 import type {
     CGroupPerson,
     ClusterPerson,
-    ImmichPerson,
     Person,
     PersonSuggestionsAndChoices,
     PersonSuggestionUpdates,
@@ -97,7 +96,6 @@ import type {
 import { t } from "i18next";
 import React, { useEffect, useReducer, useState } from "react";
 import { usePhotosNavigation } from "../../navigation/PhotosNavigationContext";
-import { useImmichActions } from "./use-immich-actions";
 
 interface PeopleHeaderProps {
     people: Person[];
@@ -129,9 +127,7 @@ export const PeopleHeader: React.FC<PeopleHeaderProps> = ({
                 </IconButton>
             </Tooltip>
             <SpacedRow sx={{ gap: 2, flex: 1, minWidth: 0 }}>
-                {person.type == "immich" ? (
-                    <ImmichPersonHeader person={person} people={people} />
-                ) : person.type == "cgroup" ? (
+                {person.type == "cgroup" ? (
                     person.isHidden ? (
                         <IgnoredPersonHeader person={person} />
                     ) : (
@@ -168,7 +164,6 @@ const PersonHeaderSummary = ({
                         TileComponent={GalleryItemsCoverTile}
                         coverFile={person.displayFaceFile}
                         coverFaceID={person.displayFaceID}
-                        avatarURL={person.avatarURL}
                     />
                 </Box>
             )}
@@ -181,45 +176,6 @@ const PersonHeaderSummary = ({
                 }}
             />
         </Stack>
-    );
-};
-
-const ImmichPersonHeader = ({
-    person,
-    people,
-}: {
-    person: ImmichPerson;
-    people: Person[];
-}) => {
-    const { actions, showName, dialogs } = useImmichActions(person, people);
-    return (
-        <>
-            <PersonHeaderSummary
-                person={person}
-                name={person.name ?? ""}
-                onNameClick={showName}
-            />
-            <Stack direction="row" sx={{ alignItems: "center", gap: 2 }}>
-                {!person.name && (
-                    <Tooltip title={t("add_a_name")}>
-                        <IconButton
-                            aria-label={t("add_a_name")}
-                            onClick={showName}
-                        >
-                            <AddIcon />
-                        </IconButton>
-                    </Tooltip>
-                )}
-                <GalleryActionMenu
-                    label={t("more_options")}
-                    items={actions.map(({ icon, ...action }) => ({
-                        ...action,
-                        icon: <HugeiconsIcon icon={icon} size={20} />,
-                    }))}
-                />
-            </Stack>
-            {dialogs}
-        </>
     );
 };
 
@@ -377,7 +333,7 @@ const ClusterPersonHeader: React.FC<ClusterPersonHeaderProps> = ({
         <>
             <PersonHeaderSummary
                 person={person}
-                name={person.name?.trim() || t("unnamed_person")}
+                name={person.name?.trim() || t("add_a_name")}
                 nameProps={{ color: "text.muted" }}
                 onNameClick={showAddPerson}
             />
@@ -434,7 +390,7 @@ export const AddPersonDialog: React.FC<AddPersonDialogProps> = ({
     const [searchTerm, setSearchTerm] = useState("");
 
     const cgroupPeople: CGroupPerson[] = people.filter(
-        (p) => p.type == "cgroup",
+        (p) => p.type != "cluster",
     );
     const query = searchTerm.trim().toLowerCase();
     const filteredPeople = cgroupPeople.filter(
@@ -609,7 +565,6 @@ const PersonButton: React.FC<PersonButtonProps> = ({
             TileComponent={CollectionDialogTileCover}
             coverFile={person.displayFaceFile}
             coverFaceID={person.displayFaceID}
-            avatarURL={person.avatarURL}
         />
         <Stack component="span" sx={{ width: "100%", minWidth: 0, gap: "4px" }}>
             <Typography

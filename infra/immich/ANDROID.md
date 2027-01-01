@@ -14,7 +14,9 @@ Version 1.3.74-plus.4 of the app needs the worker of the same version. The worke
 
 ## People
 
-The app has no separate screens for the worker's people. Use Ente's own ones for names, birthdays, covers, pinning, merging, ignoring, "This is me!", suggestions, smart albums, widgets and Memory Lane. Each change becomes an encrypted record that the worker never overwrites.
+The app has no separate screens for the worker's people. Use Ente's own ones for names, birthdays, covers, pinning, merging, ignoring, "This is me!", smart albums, widgets and Memory Lane. Each change becomes an encrypted record that the worker never overwrites.
+
+Ente's question whether two groups show the same person works too. The app asks it about groups that look similar, but not similar enough for the worker to combine them.
 
 If you already named someone in Ente, the app keeps their name, birthday and other details. It matches people by a unique name, or by their photos when nearly all of them agree.
 
@@ -30,7 +32,7 @@ Keep machine learning on for your Ente account. Without it, only simple memories
 
 **Settings → Machine learning → Pause recognition on this device** is on by default while **Local processing** is on. This device then skips the work which the worker does already. New photos show up in search after the worker has seen them. Pets are still recognized on this device.
 
-Turn it off if your worker stops running for good. The app then processes the missing photos itself. Your existing Ente profiles and results stay in place either way. The switch affects only this device.
+You don't need to change anything if your worker stops running for good. Once new photos have waited for more than two weeks, the app processes them itself, so search and memories stay complete. People stay as the worker last published them. Turn the switch off to have this device process all photos anyway. It affects only this device.
 
 ## Refresh, privacy and offline access
 

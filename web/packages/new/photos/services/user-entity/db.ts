@@ -13,7 +13,7 @@ export interface LocalUserEntity {
     updatedAt: number;
 }
 
-export const LocalUserEntity = z.object({
+const LocalUserEntity = z.object({
     id: z.string(),
     // Retain the data verbatim.
     data: z.looseObject({}),

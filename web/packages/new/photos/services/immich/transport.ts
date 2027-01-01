@@ -1,15 +1,15 @@
 import { decryptBlobBytes, encryptBlob } from "ente-base/crypto";
-import { getKV, setKV } from "ente-base/kv";
-import { customAPIOrigin } from "ente-base/origins";
+import { authenticatedRequestHeaders, ensureOk } from "ente-base/http";
+import { getKV, removeKV, setKV } from "ente-base/kv";
+import { apiURL, customAPIOrigin } from "ente-base/origins";
 import { z } from "zod";
 import { ensureMasterKeyFromSession } from "../account-keys";
 import { decryptEntityKey } from "../user-entity";
-import { LocalUserEntity } from "../user-entity/db";
+import type { LocalUserEntity } from "../user-entity/db";
 import {
     getUserEntityKey,
     postUserEntity,
     RemoteUserEntityKey,
-    userEntityDiffPage,
 } from "../user-entity/remote";
 import {
     ImmichEditRecord,
@@ -17,11 +17,20 @@ import {
     PeopleRecord,
     type ImmichEdit,
 } from "./people";
+import { decodeScenes, type Scenes } from "./scenes";
 
 // Keep stock, historical person and pre-migration Plus caches independent.
-const cacheKey = `entity/person/${peopleNamespace}`;
-const keyKey = `${cacheKey}/key`;
+const firstCacheKey = `entity/person/${peopleNamespace}`;
+const keyKey = `${firstCacheKey}/key`;
+// Earlier versions skipped the records they did not know, so read all again.
+const cacheKey = `${firstCacheKey}/2`;
 const cursorKey = `${cacheKey}/cursor`;
+const scenesKey = `${cacheKey}/scenes`;
+const LocalPerson = z.object({
+    id: z.string(),
+    data: z.unknown(),
+    updatedAt: z.number(),
+});
 const Cursor = z.object({
     time: z.int().nonnegative(),
     boundary: z.string().array(),
@@ -74,16 +83,40 @@ export const postPeopleEdit = async (
 };
 
 export const savedPeople = async () =>
-    LocalUserEntity.array().parse((await getKV(cacheKey)) ?? []);
+    LocalPerson.array().parse((await getKV(cacheKey)) ?? []);
 
 export const savedCursor = async () =>
     Cursor.optional().parse(await getKV(cursorKey));
 
-type Change = Awaited<ReturnType<typeof userEntityDiffPage>>[number];
+export const savedScenes = async () =>
+    ((await getKV(scenesKey)) as Scenes | undefined) ?? new Map();
+
+const Change = z.object({
+    id: z.string(),
+    encryptedData: z.string().nullable(),
+    header: z.string().nullable(),
+    isDeleted: z.boolean(),
+    updatedAt: z.number(),
+});
+type Change = z.infer<typeof Change>;
+
+/** Like `userEntityDiff`, for a caller which decrypts only what is new. */
+const fetchPage = async (sinceTime: number, limit: number) => {
+    const res = await fetch(
+        await apiURL("/user-entity/entity/diff", {
+            type: "person",
+            sinceTime,
+            limit,
+        }),
+        { headers: await authenticatedRequestHeaders() },
+    );
+    ensureOk(res);
+    return z.object({ diff: Change.array() }).parse(await res.json()).diff;
+};
 
 const decode = async (change: Change, key: string) => {
     const { encryptedData, header, isDeleted } = change;
-    if (isDeleted) return undefined;
+    if (isDeleted) return {};
     if (!encryptedData || !header)
         throw new Error("Missing encrypted person data");
     const bytes = await decryptBlobBytes(
@@ -98,12 +131,16 @@ const decode = async (change: Change, key: string) => {
             new TextDecoder("utf-8", { fatal: true }).decode(bytes),
         );
     } catch {
-        return undefined;
+        return {};
     }
-    return PeopleRecord.safeParse(json).data;
+    const data = PeopleRecord.safeParse(json).data;
+    return data ? { data } : { scene: decodeScenes(json) };
 };
 
 const marker = (row: Change) => `${row.id}:${row.isDeleted ? "-" : row.header}`;
+// A record about what photos show takes 70 KB.
+const pageSize = 100;
+
 const maxTime = (page: Change[]) =>
     page.reduce((max, row) => Math.max(max, row.updatedAt), 0);
 
@@ -114,11 +151,12 @@ export const pullPeople = async (key: string, signal: AbortSignal) => {
     // Museum's sinceTime is exclusive. Replay the last microsecond to catch
     // late arrivals without repeatedly decrypting unchanged rows.
     let after = Math.max(0, time - 1);
-    let limit = 500;
+    let limit = pageSize;
     let items: Map<string, LocalUserEntity> | undefined;
+    let scenes: Scenes | undefined;
     while (true) {
         signal.throwIfAborted();
-        const page = await userEntityDiffPage("person", after, limit);
+        const page = await fetchPage(after, limit);
         if (!page.length) break;
         if (page.some((row) => row.updatedAt <= after))
             throw new Error("People sync cursor did not advance");
@@ -151,23 +189,35 @@ export const pullPeople = async (key: string, signal: AbortSignal) => {
             time = nextTime;
             for (const [i, row] of changes.entries()) {
                 const { id, updatedAt } = row;
-                const data = decoded[i];
-                if (data) items.set(id, { id, data, updatedAt });
-                else items.delete(id);
+                const { data, scene } = decoded[i]!;
+                if (scene) {
+                    scenes ??= await savedScenes();
+                    scenes.set(id, scene);
+                } else if (data) items.set(id, { id, data, updatedAt });
+                else if (!items.delete(id)) {
+                    scenes ??= await savedScenes();
+                    scenes.delete(id);
+                }
                 if (updatedAt === time) boundary.add(marker(row));
             }
         }
         if (page.length < limit) break;
         after = maxTime(complete);
-        limit = 500;
+        limit = pageSize;
     }
 
     if (!items) return { cursor };
     const entities = [...items.values()];
     const next = { time, boundary: [...boundary].sort() };
     signal.throwIfAborted();
+    if (scenes) await setKV(scenesKey, scenes);
+    signal.throwIfAborted();
     await setKV(cacheKey, entities);
     signal.throwIfAborted();
+    if (!cursor) {
+        await removeKV(firstCacheKey);
+        await removeKV(`${firstCacheKey}/cursor`);
+    }
     await setKV(cursorKey, next);
-    return { cursor: next, entities };
+    return { cursor: next, entities, scenes };
 };

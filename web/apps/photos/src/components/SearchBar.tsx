@@ -21,6 +21,7 @@ import CameraIcon from "@mui/icons-material/PhotoCameraOutlined";
 import SettingsIcon from "@mui/icons-material/Settings";
 import {
     Box,
+    CircularProgress,
     Dialog,
     IconButton,
     Stack,
@@ -45,6 +46,8 @@ import {
     useMLStatusSnapshot,
     usePeopleStateSnapshot,
 } from "ente-new/photos/components/utils/use-snapshot";
+import { useSceneSearchStatus } from "ente-new/photos/services/immich/scene-text";
+import { isMLEnabled } from "ente-new/photos/services/ml";
 import { searchOptionsForString } from "ente-new/photos/services/search";
 import type { SearchOption } from "ente-new/photos/services/search/types";
 import { nullToUndefined } from "ente-utils/transform";
@@ -318,6 +321,17 @@ const SearchInput: React.FC<
         }
     };
 
+    // A browser takes a while to find out what photos show.
+    const sceneSearch = useSceneSearchStatus();
+    useEffect(() => {
+        const text = selectRef.current?.props.inputValue;
+        if (text)
+            selectRef.current?.onInputChange(text, {
+                action: "set-value",
+                prevInputValue: "",
+            });
+    }, [sceneSearch.version]);
+
     const handleKeyDown = (event: React.KeyboardEvent) => {
         if (event.key === "Escape") {
             selectRef.current?.blur();
@@ -334,7 +348,7 @@ const SearchInput: React.FC<
                 components={components}
                 styles={styles}
                 loadOptions={loadOptions}
-                cacheOptions={open}
+                cacheOptions={open && sceneSearch.version}
                 filterOption={({ data }) =>
                     matchesSearchCategory(data, category)
                 }
@@ -352,6 +366,8 @@ const SearchInput: React.FC<
                 loadingMessage={() => null}
                 noOptionsMessage={({ inputValue }) => {
                     if (inputValue.trim()) {
+                        if (sceneSearch.isPending)
+                            return <CircularProgress size={24} />;
                         return <SearchEmptyState />;
                     }
                     return (
@@ -374,9 +390,8 @@ interface SearchCategoryProps {
 }
 
 function SearchMenu(props: MenuProps<SearchOption, false>) {
-    const synced = usePeopleStateSnapshot()?.immich;
     const searchTabs = searchCategories.filter(
-        (category) => isDesktop || synced || category !== "people",
+        (category) => isDesktop || isMLEnabled() || category !== "people",
     );
     const {
         searchCategory: { category, setCategory },
@@ -701,8 +716,7 @@ const EmptyState: React.FC<{
     onSelectPeople: () => void;
 }> = ({ onSelectPeople, onSelectPerson }) => {
     const mlStatus = useMLStatusSnapshot();
-    const peopleState = usePeopleStateSnapshot();
-    const people = peopleState?.visiblePeople;
+    const people = usePeopleStateSnapshot()?.visiblePeople;
     const vpStatus = useHLSGenerationStatusSnapshot();
 
     let label: string | undefined;
@@ -729,9 +743,7 @@ const EmptyState: React.FC<{
     }
 
     const hasPeople =
-        (peopleState?.immich || mlStatus?.phase != "disabled") &&
-        people &&
-        people.length > 0;
+        mlStatus?.phase != "disabled" && people && people.length > 0;
     if (!hasPeople && !label) return null;
 
     return (
@@ -767,14 +779,7 @@ const Option: React.FC<OptionProps<SearchOption, false>> = (props) => (
 
 const OptionContents = ({ data: option }: { data: SearchOption }) => {
     const { suggestion, fileCount, previewFiles } = option;
-    const synced = usePeopleStateSnapshot()?.immich;
-    const person =
-        suggestion.type === "person"
-            ? synced
-                ? synced.byID.get(suggestion.person.id)
-                : suggestion.person
-            : undefined;
-    if (suggestion.type === "person" && !person?.name) return null;
+    const person = suggestion.type === "person" ? suggestion.person : undefined;
     const hasCover = suggestion.type === "collection" || !!person;
     const coverFile = person?.displayFaceFile ?? previewFiles[0];
 
@@ -808,7 +813,6 @@ const OptionContents = ({ data: option }: { data: SearchOption }) => {
                         TileComponent={ResultCover}
                         coverFile={coverFile}
                         coverFaceID={person?.displayFaceID}
-                        avatarURL={person?.avatarURL}
                     />
                 </Box>
             ) : (

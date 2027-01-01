@@ -6,7 +6,7 @@ import {
     generateKey,
 } from "ente-base/crypto";
 import type { EnteFile } from "ente-media/file";
-import { ImmichPeople } from "ente-new/photos/services/immich";
+import { ImmichStore } from "ente-new/photos/services/immich/store";
 import { gzip } from "ente-new/photos/utils/gzip";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
@@ -27,6 +27,14 @@ vi.mock("ente-base/origins", () => ({
 vi.mock("ente-new/photos/services/account-keys", () => ({
     ensureMasterKeyFromSession: () => Promise.resolve(masterKey),
 }));
+// Ente's own people have their own tests.
+vi.mock("ente-new/photos/services/user-entity", async (importOriginal) => ({
+    ...(await importOriginal<
+        typeof import("ente-new/photos/services/user-entity")
+    >()),
+    pullUserEntities: () => Promise.resolve(false),
+    savedCGroups: () => Promise.resolve([]),
+}));
 const kv = new Map<string, unknown>();
 vi.mock("ente-base/kv", () => ({
     getKV: (key: string) => Promise.resolve(kv.get(key)),
@@ -35,10 +43,22 @@ vi.mock("ente-base/kv", () => ({
         kv.set(key, value);
         return Promise.resolve();
     },
+    removeKV: (key: string) => {
+        kv.delete(key);
+        return Promise.resolve();
+    },
 }));
 
+const newStore = (onChange = vi.fn()) => {
+    const store = new ImmichStore();
+    store.onChange = onChange;
+    return store;
+};
+const shown = (store: ImmichStore) => store.view?.state;
+
 const sourceId = "6995e7cc-fa0c-40ea-baf9-d8c24ea6ecd4";
-const file = (id: number) => ({ id }) as EnteFile;
+const file = (id: number) =>
+    ({ id, metadata: { creationTime: -id * 3600e6 } }) as EnteFile;
 const library = {
     collectionFiles: [file(1), file(2)],
     hiddenFileIDs: new Set<number>(),
@@ -104,20 +124,20 @@ beforeEach(async () => {
 afterEach(() => vi.unstubAllGlobals());
 
 test("a missing worker key never creates keys or replaces stock People", async () => {
-    const store = new ImmichPeople(vi.fn());
+    const store = newStore();
     store.setLibrary(library);
     fetchMock.mockResolvedValue(new Response(null, { status: 404 }));
     await store.loadSaved();
     await store.pull();
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(store)).toBeUndefined();
     expect(fetchMock).toHaveBeenCalledOnce();
     expect(fetchMock.mock.calls[0]?.[0]).toBe(
         "https://example.invalid/user-entity/key?type=person",
     );
     expect(fetchMock.mock.calls[0]?.[1]?.method).toBeUndefined();
-    await expect(store.edit({ sourceId, name: "test" })).rejects.toThrow(
-        "Enhanced profile is unavailable",
-    );
+    await expect(
+        store.save(() => [{ sourceId, name: "test" }]),
+    ).rejects.toThrow("People index unavailable");
     expect(fetchMock.mock.calls.every(([, options]) => !options?.method)).toBe(
         true,
     );
@@ -126,14 +146,14 @@ test("a missing worker key never creates keys or replaces stock People", async (
 
 test("pulls, edits and reloads the encrypted index offline, including tombstones", async () => {
     const onChanged = vi.fn();
-    const store = new ImmichPeople(onChanged);
+    const store = newStore(onChanged);
     await serveKey();
     const initial = await workerRecord([1], 11);
     fetchMock.mockResolvedValueOnce(Response.json({ diff: [initial] }));
     await store.pull();
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(store)).toBeUndefined();
     store.setLibrary(library);
-    expect(store.snapshot?.people[0]).toMatchObject({
+    expect(shown(store)?.people[0]).toMatchObject({
         fileIDs: [1],
         name: undefined,
     });
@@ -174,51 +194,51 @@ test("pulls, edits and reloads the encrypted index offline, including tombstones
         .mockImplementationOnce(() =>
             Promise.resolve(Response.json({ diff: [update, edit] })),
         );
-    await store.edit({ sourceId, name: "Zoë 田中" });
+    await store.save(() => [{ sourceId, name: "Zoë 田中" }]);
     expect(fetchMock.mock.calls[3]?.[0]).toContain("type=person&sinceTime=10");
-    expect(store.snapshot?.people[0]).toMatchObject({
+    expect(shown(store)?.people[0]).toMatchObject({
         name: "Zoë 田中",
         fileIDs: [1, 2],
     });
     expect(fetchMock).toHaveBeenCalledTimes(4);
 
-    const other = new ImmichPeople(vi.fn());
+    const other = newStore();
     other.setLibrary({ ...library, hiddenFileIDs: new Set([1]) });
     await other.loadSaved();
     expect(fetchMock).toHaveBeenCalledTimes(4);
-    expect(other.snapshot?.people[0]).toMatchObject({
+    expect(shown(other)?.people[0]).toMatchObject({
         name: "Zoë 田中",
         fileIDs: [2],
     });
     fetchMock.mockRejectedValueOnce(new Error("offline"));
     await expect(other.pull()).rejects.toThrow("offline");
-    expect(other.snapshot?.people[0]?.name).toBe("Zoë 田中");
+    expect(shown(other)?.people[0]?.name).toBe("Zoë 田中");
 
     fetchMock.mockResolvedValueOnce(
         Response.json({ diff: [tombstone(initial.id, 14)] }),
     );
     await store.pull();
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(store)).toBeUndefined();
     fetchMock.mockResolvedValueOnce(Response.json({ diff: [] }));
     await other.pull();
-    expect(other.snapshot).toBeUndefined();
-    store.stop();
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(other)).toBeUndefined();
+    void store.stop();
+    expect(shown(store)).toBeUndefined();
 });
 
 test("logout cancels a late diff before it can repopulate the cache", async () => {
-    const store = new ImmichPeople(vi.fn());
+    const store = newStore();
     store.setLibrary(library);
     await serveKey();
     const entry = await workerRecord([1], 1);
     fetchMock.mockImplementationOnce(() => {
-        store.stop();
+        void store.stop();
         kv.clear();
         return Promise.resolve(Response.json({ diff: [entry] }));
     });
     await expect(store.pull()).rejects.toMatchObject({ name: "AbortError" });
     expect(kv.size).toBe(0);
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(store)).toBeUndefined();
 });
 
 test("hosted accounts do not read cached worker results or request a person key", async () => {
@@ -226,7 +246,7 @@ test("hosted accounts do not read cached worker results or request a person key"
     fetchMock.mockResolvedValueOnce(
         Response.json({ diff: [await workerRecord([1], 10)] }),
     );
-    await new ImmichPeople(vi.fn()).pull();
+    await newStore().pull();
     fetchMock.mockClear();
     for (endpoint of [
         undefined,
@@ -234,14 +254,14 @@ test("hosted accounts do not read cached worker results or request a person key"
         "https://API.ENTE.IO.:443",
         "bad origin",
     ]) {
-        const store = new ImmichPeople(vi.fn());
+        const store = newStore();
         store.setLibrary(library);
         await store.loadSaved();
         await store.pull();
-        await expect(store.edit({ sourceId, name: "No" })).rejects.toThrow(
-            "unavailable",
-        );
-        expect(store.snapshot).toBeUndefined();
+        await expect(
+            store.save(() => [{ sourceId, name: "No" }]),
+        ).rejects.toThrow("unavailable");
+        expect(shown(store)).toBeUndefined();
     }
     expect(fetchMock).not.toHaveBeenCalled();
 });
@@ -254,10 +274,10 @@ test("legacy person rows and edit-only accounts do not replace native People or 
         kv.set(`entity/${type}/key`, "not a Plus key");
     }
     const before = new Map(kv);
-    const store = new ImmichPeople(vi.fn());
+    const store = newStore();
     store.setLibrary(library);
     await store.loadSaved();
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(store)).toBeUndefined();
 
     const bare = { ...profile([1]), name: "Legacy", namespace: undefined };
     const legacy = await encryptedRow("old", 2, bare);
@@ -284,21 +304,19 @@ test("legacy person rows and edit-only accounts do not replace native People or 
         Response.json({ diff: [legacy, packed, unmarkedEdit, edit] }),
     );
     await store.pull();
-    expect(store.snapshot).toBeUndefined();
+    expect(shown(store)).toBeUndefined();
     expect(fetchMock.mock.calls[1]?.[0]).toContain("type=person&sinceTime=0");
-    await expect(store.edit({ sourceId, name: "No" })).rejects.toThrow(
+    await expect(store.save(() => [{ sourceId, name: "No" }])).rejects.toThrow(
         "unavailable",
     );
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(
-        JSON.stringify(kv.get("entity/person/ente-plus.people")),
-    ).not.toContain("Legacy");
+    expect(JSON.stringify([...kv].slice(before.size))).not.toContain("Legacy");
 
     fetchMock.mockResolvedValueOnce(
         Response.json({ diff: [edit, await workerRecord([1], 6)] }),
     );
     await store.pull();
-    expect(store.snapshot?.people[0]).toMatchObject({
+    expect(shown(store)?.people[0]).toMatchObject({
         name: "Zoë",
         fileIDs: [1],
     });
@@ -310,7 +328,7 @@ test("legacy person rows and edit-only accounts do not replace native People or 
 
 test("replays older Museum page boundaries and picks up late changes at the cursor", async () => {
     const onChanged = vi.fn();
-    const store = new ImmichPeople(onChanged);
+    const store = newStore(onChanged);
     store.setLibrary(library);
     await serveKey();
     const rows = [
@@ -335,13 +353,18 @@ test("replays older Museum page boundaries and picks up late changes at the curs
     });
     await store.pull();
     expect(calls).toEqual([
-        [0, 500],
-        [4, 500],
-        [4, 1000],
+        [0, 100],
+        [0, 200],
+        [0, 400],
+        [0, 800],
+        [4, 100],
+        [4, 200],
+        [4, 400],
+        [4, 800],
     ]);
-    expect(store.snapshot?.people[0]?.fileIDs).toEqual([1, 2]);
+    expect(shown(store)?.people[0]?.fileIDs).toEqual([1, 2]);
     await store.pull();
-    expect(calls.at(-1)).toEqual([8, 1000]);
+    expect(calls.at(-1)).toEqual([8, 800]);
     expect(onChanged).toHaveBeenCalledOnce();
     const edit = {
         namespace: "ente-plus.people",
@@ -353,17 +376,17 @@ test("replays older Museum page boundaries and picks up late changes at the curs
         await encryptedRow("z", 9, { ...edit, name: "Latest" }),
         await encryptedRow("a", 9, { ...edit, name: "Earlier" }),
     );
-    const other = new ImmichPeople(vi.fn());
+    const other = newStore();
     other.setLibrary(library);
     await other.pull();
-    expect(other.snapshot?.people[0]?.name).toBe("Latest");
+    expect(shown(other)?.people[0]?.name).toBe("Latest");
     await store.pull();
-    expect(store.snapshot?.people[0]?.name).toBe("Latest");
+    expect(shown(store)?.people[0]?.name).toBe("Latest");
     expect(onChanged).toHaveBeenCalledTimes(2);
 });
 
 test("does not skip a timestamp that saturates the Museum page size cap", async () => {
-    const store = new ImmichPeople(vi.fn());
+    const store = newStore();
     store.setLibrary(library);
     await serveKey();
     fetchMock.mockImplementation((input) => {
@@ -381,6 +404,6 @@ test("does not skip a timestamp that saturates the Museum page size cap", async 
         );
     });
     await expect(store.pull()).rejects.toThrow("same timestamp");
-    expect(kv.has("entity/person/ente-plus.people/cursor")).toBe(false);
-    expect(store.snapshot).toBeUndefined();
+    expect(kv.has("entity/person/ente-plus.people/2/cursor")).toBe(false);
+    expect(shown(store)).toBeUndefined();
 });

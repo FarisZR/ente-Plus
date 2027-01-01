@@ -12,17 +12,16 @@ import { FileType } from "ente-media/file-type";
 import { ensureMasterKeyFromSession } from "ente-new/photos/services/account-keys";
 import { throttled } from "ente-utils/promise";
 import pDebounce from "p-debounce";
-import { ImmichPeople } from "../immich";
-import { getRemoteFlag, updateRemoteFlag } from "../remote-store";
-import { setSearchPeople } from "../search";
+import * as recognizer from "../immich";
 import {
     addUserEntity,
-    pullUserEntities,
+    deleteUserEntity,
     savedCGroups,
     updateOrCreateUserEntities,
-    type CGroup,
-} from "../user-entity";
-import { deleteUserEntity } from "../user-entity/remote";
+} from "../immich/entities";
+import { getRemoteFlag, updateRemoteFlag } from "../remote-store";
+import { setSearchPeople } from "../search";
+import { pullUserEntities, type CGroup } from "../user-entity";
 import type { ClusterFacesReason, FaceCluster } from "./cluster";
 import { regenerateFaceCrops } from "./crop";
 import { clearMLDB, savedFaceIndex, savedIndexCounts } from "./db";
@@ -47,7 +46,6 @@ class MLState {
     mlStatusSnapshot: MLStatus | undefined;
     peopleStateListeners: (() => void)[] = [];
     peopleStateSnapshot: PeopleState | undefined;
-    immich = new ImmichPeople(() => publishPeople(this));
     inFlightFaceCropRegens = new Map<number, Promise<void>>();
     faceCropObjectURLCache = new Map<string, string>();
 }
@@ -118,7 +116,42 @@ export const logoutML = async () => {
     await clearMLDB();
 };
 
-export const isMLEnabled = () => _state.isMLEnabled;
+export const isMLEnabled = () =>
+    _state.isMLEnabled && (isMLSupported || recognizer.isActive());
+
+export const loadRecognizedPeople = () => {
+    initML();
+    recognizer.onChange(recognizedPeopleChanged);
+    return recognizer.load();
+};
+
+export const pullRecognizedPeople = async () => {
+    await recognizer.pull();
+    if (isMLSupported && isMLEnabled() && recognizer.hasScenes())
+        void worker()
+            .then((w) => w.downloadSceneTextModel())
+            .catch((e: unknown) => log.warn("No model for scene search", e));
+    if (isMLSupported || !recognizer.isActive()) return;
+    // The desktop app asks for this on its own.
+    _state.isMLEnabled = await getIsMLEnabledRemote();
+    setIsMLEnabledLocal(_state.isMLEnabled);
+    recognizedPeopleChanged();
+};
+
+const recognizedPeopleChanged = () => {
+    triggerStatusUpdate();
+    const { visiblePeople = [] } = peopleStateSnapshot() ?? {};
+    setSearchPeople(filterNamedPeople(visiblePeople));
+    _state.peopleStateListeners.forEach((l) => l());
+    if (recognizer.isInCharge() && _state.comlinkWorker)
+        void worker().then(async (w) => {
+            if ((await w.state) == "init") return;
+            // It would otherwise continue with the whole library.
+            _state.isSyncing = false;
+            await terminateMLWorker();
+        });
+};
+
 export const enableML = async () => {
     await updateIsMLEnabledRemote(true);
     setIsMLEnabledLocal(true);
@@ -163,6 +196,7 @@ export const pullMLStatus = async () => {
 
 export const mlSync = async (reason: ClusterFacesReason = "ml-sync") => {
     if (!_state.isMLEnabled) return;
+    if (!isMLSupported || recognizer.isInCharge()) return;
     if (_state.isSyncing) return;
     _state.isSyncing = true;
 
@@ -204,7 +238,7 @@ export const indexNewUpload = (
     file: EnteFile,
     processableUploadItem: ProcessableUploadItem,
 ) => {
-    if (!isMLEnabled()) return;
+    if (!isMLEnabled() || recognizer.isInCharge()) return;
     if (!isDesktop) return;
     if (file.metadata.fileType != FileType.image) return;
     log.debug(() => ["ml/liveq", { file, processableUploadItem }]);
@@ -230,7 +264,7 @@ export const mlStatusSubscribe = (onChange: () => void): (() => void) => {
 };
 
 export const mlStatusSnapshot = (): MLStatus | undefined => {
-    if (!isMLSupported) return undefined;
+    if (!isMLSupported && !recognizer.isActive()) return undefined;
 
     const result = _state.mlStatusSnapshot;
     if (!result) triggerStatusUpdate();
@@ -249,6 +283,8 @@ const setMLStatusSnapshot = (snapshot: MLStatus) => {
 
 const getMLStatus = async (): Promise<MLStatus> => {
     if (!_state.isMLEnabled) return { phase: "disabled" };
+    if (!isMLSupported || recognizer.isInCharge())
+        return { phase: "done", ...recognizer.progress() };
 
     const w = await worker();
 
@@ -321,38 +357,37 @@ const resetPeopleStateSnapshot = () =>
             : undefined,
     );
 
-export const immichPeople = () => _state.immich;
 export const peopleStateSnapshot = () =>
-    _state.immich.snapshot ?? _state.peopleStateSnapshot;
-
-const publishPeople = (state: MLState, updateSearch = true) => {
-    if (state !== _state) return;
-    if (updateSearch)
-        setSearchPeople(
-            filterNamedPeople(peopleStateSnapshot()?.visiblePeople ?? []),
-        );
-    state.peopleStateListeners.forEach((l) => l());
-};
+    (_state.isMLEnabled ? recognizer.peopleState() : undefined) ??
+    _state.peopleStateSnapshot;
 
 const updatePeopleState = async () => {
-    setPeopleStateSnapshot(await reconstructPeopleState());
+    if (recognizer.isActive()) return;
+
+    const state = await reconstructPeopleState();
+
+    setSearchPeople(filterNamedPeople(state.visiblePeople));
+
+    setPeopleStateSnapshot(state);
 };
 
 const setPeopleStateSnapshot = (snapshot: PeopleState | undefined) => {
-    const previous = _state.peopleStateSnapshot;
     _state.peopleStateSnapshot = snapshot;
-    if (!_state.immich.snapshot && previous !== snapshot)
-        publishPeople(
-            _state,
-            !!previous?.visiblePeople.length ||
-                !!snapshot?.visiblePeople.length,
-        );
+    _state.peopleStateListeners.forEach((l) => l());
 };
 
-export const clipMatches = (
+export const clipMatches = async (
     searchPhrase: string,
 ): Promise<CLIPMatches | undefined> =>
-    worker().then((w) => w.clipMatches(searchPhrase));
+    (await recognizer.sceneMatches(
+        searchPhrase,
+        isMLSupported
+            ? (text) => worker().then((w) => w.sceneTextEmbedding(text))
+            : undefined,
+    )) ??
+    (isMLSupported
+        ? worker().then((w) => w.clipMatches(searchPhrase))
+        : undefined);
 
 export interface AnnotatedFaceID {
     faceID: string;
@@ -364,12 +399,13 @@ export interface AnnotatedFaceID {
 export const getAnnotatedFacesForFile = async (
     file: EnteFile,
 ): Promise<AnnotatedFaceID[]> => {
-    if (!isMLEnabled() || _state.immich.snapshot) return [];
+    if (!isMLEnabled()) return [];
 
-    const index = await savedFaceIndex(file.id);
+    const index =
+        recognizer.faceIndex(file.id) ?? (await savedFaceIndex(file.id));
     if (!index) return [];
 
-    const personByFaceID = _state.peopleStateSnapshot?.personByFaceID;
+    const personByFaceID = peopleStateSnapshot()?.personByFaceID;
     if (!personByFaceID) return [];
 
     const sortableFaces: [AnnotatedFaceID, number, boolean][] = [];
@@ -397,6 +433,8 @@ export const getAnnotatedFacesForFile = async (
 };
 
 export const faceCrop = async (faceID: string, file: EnteFile) => {
+    if (recognizer.isActive()) return recognizer.faceCrop(faceID, file);
+
     // Returned object URLs are cache-owned; callers must not revoke them.
     let inFlight = _state.inFlightFaceCropRegens.get(file.id);
 
@@ -508,12 +546,8 @@ export const ignoreCGroup = async (cgroup: CGroup) =>
     setCGroupHidden(cgroup, true);
 
 export const ignorePeople = async (people: Person[]) => {
-    if (_state.immich.snapshot)
-        return _state.immich.edit(
-            ...people
-                .filter((p) => p.type == "immich")
-                .map(({ id }) => ({ sourceId: id, hidden: true })),
-        );
+    if (recognizer.isActive()) return recognizer.ignorePeople(people);
+
     const masterKey = await ensureMasterKeyFromSession();
     const cgroups = people.flatMap((p) =>
         p.type == "cgroup"
@@ -539,6 +573,8 @@ export const ignorePeople = async (people: Person[]) => {
 };
 
 export const unignoreCGroup = async (cgroup: CGroup) => {
+    if (recognizer.isActive()) return setCGroupHidden(cgroup, false);
+
     const name = cgroup.data.name?.trim();
     if (name && name != "(hidden)" && name != "(ignored)") {
         return setCGroupHidden(cgroup, false);
@@ -613,6 +649,7 @@ export const addManualFileAssignmentsToPerson = async (
 };
 
 export const suggestionsAndChoicesForPerson = async (person: CGroupPerson) =>
+    recognizer.suggestionsAndChoices(person) ??
     worker().then((w) =>
         // Workers cannot read the browser session.
         w.suggestionsAndChoicesForPerson(person, ensureLocalUser().id),
@@ -622,6 +659,9 @@ export const applyPersonSuggestionUpdates = async (
     cgroup: CGroup,
     updates: PersonSuggestionUpdates,
 ) => {
+    if (recognizer.isActive())
+        return recognizer.applySuggestions(cgroup, updates);
+
     await _applyPersonSuggestionUpdates(
         cgroup,
         updates,

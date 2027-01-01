@@ -123,9 +123,9 @@ class WorkerScenesService {
     final native = await MLDataDB.instance.clipIndexedFileWithVersion();
     if (native.isEmpty) return true;
     // The worker never sees hidden photos, and search never shows them.
-    final visible = (await _files()).keys.where(native.containsKey).toList();
+    final visible = (await _files()).keys;
     return visible.where(recognized.containsKey).length >=
-        visible.length * _enough;
+        visible.where(native.containsKey).length * _enough;
   }
 
   /// Waits for a running [sync], which notices the ended session.

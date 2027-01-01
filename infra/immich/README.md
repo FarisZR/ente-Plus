@@ -6,7 +6,7 @@ This is an optional additional Ente Photos client for **one account on one trust
 
 ## Server and client compatibility
 
-Use your existing self-hosted Ente server. No Museum image, database migration, public worker address or inbound port is required. The worker uses Museum's encrypted `person` user entities, including `/user-entity/key/ensure`, the ordered entity diff and conditional updates. Use Ente Plus `1.3.74-plus.3` or later on devices that should show these groups. The optional Plus web image is a browser client. Running it does not change the API server.
+Use your existing self-hosted Ente server. No Museum image, database migration, public worker address or inbound port is required. The worker uses Museum's encrypted `person` user entities, including `/user-entity/key/ensure`, the ordered entity diff and conditional updates. Use Ente Plus `1.3.74-plus.4` or later on devices that should show these groups. The optional Plus web image is a browser client. Running it does not change the API server.
 
 Modern Ente stores its People data in `cgroup`. Plus leaves those profiles and all unmarked historical `person` records untouched. Plus only processes its own authenticated records with `namespace` set to `ente-plus.people` and version `v` set to `1`. The worker writes profiles and the apps append independent corrections. Standard clients can still browse photos and albums, but they do not display the enhanced index. Native names and edits do not automatically transfer between indexes.
 
@@ -14,7 +14,7 @@ Ente marks `person` as deprecated. Test future server upgrades with a separate a
 
 ## Start a dedicated worker
 
-On a trusted Linux x86-64 machine, download the [small setup archive](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.3-setup.tar.gz) or check out the matching release. [Verify the archive](../plus/README.md#verify-and-load-a-release) before extracting it. Install Docker with Compose v2 or newer, Python 3, Bash, GnuPG, curl and zstd. Keep the Museum API and object download URLs reachable from containers. A loopback address inside a container refers to that container. Use HTTPS for a remote Museum. The worker only needs outbound access. The Compose file publishes no ports.
+On a trusted Linux x86-64 machine, download the [small setup archive](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.4-setup.tar.gz) or check out the matching release. [Verify the archive](../plus/README.md#verify-and-load-a-release) before extracting it. Install Docker with Compose v2 or newer, Python 3, Bash, GnuPG, curl and zstd. Keep the Museum API and object download URLs reachable from containers. A loopback address inside a container refers to that container. Use HTTPS for a remote Museum. The worker only needs outbound access. The Compose file publishes no ports.
 
 1. With the Photos account you want to index, enable machine learning in Ente. The worker checks account consent before reading previews and again before publication. Disabling consent stops new passes. It does not erase existing data.
 2. From the extracted directory or repository root, load the worker image from the signed release. Replace the example URL with your Museum API origin.
@@ -50,7 +50,7 @@ For a one-time or overnight pass, leave the polling worker stopped and run `dock
 - A strong match can combine an unnamed fragment with an established group. The second pass compares only normalized group centers, requires three photos in the destination and rejects ambiguity and overlapping photos. It does not rewrite Immich assignments. Undo the merge in any Plus client to retain a split. See [recognition tests](RECOGNITION.md) for thresholds, model comparisons and limitations.
 - **Removal is asynchronous.** The worker removes an ineligible preview on the next successful reconciliation. Immich's derived files, database records and backups can persist after that. Do not rely on hiding an image or revoking consent to purge this machine.
 
-Use [Android Search → People](ANDROID.md) or [desktop and web People](WEB.md). Every screen of the Android app uses the worker's results, and the app pauses the same work on the phone.
+Use [Android Search → People](ANDROID.md) or [desktop and web People](WEB.md). Every screen of the apps uses the worker's results, and the apps skip the same work on your devices.
 
 ## Resources and maintenance
 
@@ -91,7 +91,7 @@ Restore appends to an empty Plus index or resumes an exact matching prefix after
 
 ### Upgrading from the optional Plus .1 server patch
 
-Skip this section if you have always used stock Museum. If you have published Plus .1 profiles, stop the old polling worker and pause edits while the old patched server is still available. Keep all volumes and your original database password. Load the new worker image and point `WORKER_IMAGE` at `ente-plus/worker:1.3.74-plus.3`. Use the same signed-in worker state and library to export the earlier encrypted stream, then restore it to the new format before starting the new worker.
+Skip this section if you have always used stock Museum. If you have published Plus .1 profiles, stop the old polling worker and pause edits while the old patched server is still available. Keep all volumes and your original database password. Load the new worker image and point `WORKER_IMAGE` at `ente-plus/worker:1.3.74-plus.4`. Use the same signed-in worker state and library to export the earlier encrypted stream, then restore it to the new format before starting the new worker.
 
 ```sh
 docker compose run --rm worker export /state/people-legacy.backup --legacy-library /library

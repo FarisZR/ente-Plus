@@ -66,7 +66,6 @@ export const PeopleSection = ({
                 <PeopleOverview
                     people={view.visiblePeople}
                     allPeople={view.people}
-                    corrections={library.peopleState?.immich?.corrections}
                     peopleSortBy={preferences.peopleSortBy}
                     isFirstLoad={library.isFirstLoad}
                 />

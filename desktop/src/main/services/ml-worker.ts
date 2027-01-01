@@ -25,6 +25,8 @@ process.parentPort.once("message", (e) => {
             analyzeImage,
             releaseMLRuntime,
             computeCLIPTextEmbeddingIfAvailable,
+            downloadSceneTextModel,
+            computeSceneTextEmbeddingIfAvailable,
         },
         messagePortMainEndpoint(e.ports[0]!),
     );
@@ -227,5 +229,39 @@ export const computeCLIPTextEmbeddingIfAvailable = async (text: string) => {
         modelPath,
         vocabPath,
     });
+    return embedding;
+};
+
+// The same for photos which a trusted worker recognized with a larger model.
+
+let _sceneTextModelPaths:
+    | Promise<MLNativeModule.ClipTextModelPaths>
+    | undefined;
+
+const sceneTextModelPaths = () =>
+    (_sceneTextModelPaths ??= assetStore()
+        .sceneTextModelPaths()
+        .catch((e: unknown) => {
+            _sceneTextModelPaths = undefined;
+            throw e;
+        }));
+
+export const downloadSceneTextModel = async () => {
+    if (_native) await sceneTextModelPaths();
+};
+
+let _releaseTimeout: ReturnType<typeof setTimeout> | undefined;
+
+export const computeSceneTextEmbeddingIfAvailable = async (text: string) => {
+    if (!_native) return undefined;
+    const paths = await Promise.race([
+        sceneTextModelPaths(),
+        wait(50).then(() => undefined),
+    ]);
+    if (!paths) return undefined;
+    // The model takes half a gigabyte of memory.
+    clearTimeout(_releaseTimeout);
+    _releaseTimeout = setTimeout(releaseMLRuntime, 5 * 60 * 1000);
+    const { embedding } = await _native.runSceneText({ text, ...paths });
     return embedding;
 };

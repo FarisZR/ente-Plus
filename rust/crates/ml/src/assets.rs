@@ -150,8 +150,23 @@ pub fn clip_text_asset() -> Asset {
     model_asset(Model::ClipText, ModelFormat::Onnx)
 }
 
-fn scene_text_asset() -> Asset {
+pub fn scene_text_asset() -> Asset {
     model_asset(Model::SceneText, ModelFormat::Onnx)
+}
+
+pub fn scene_text_paths(store: &AssetStore) -> ClipTextPaths {
+    let asset = scene_text_asset();
+    let path = |file: ModelAssetFile| {
+        #[expect(
+            clippy::expect_used,
+            reason = "The filename and asset come from the same catalog entry"
+        )]
+        store.file_path(&asset, file.name).expect("scene text file")
+    };
+    ClipTextPaths {
+        model: path(SCENE_TEXT_MODEL_FILE),
+        vocab: path(SCENE_TEXT_WORDS_FILE),
+    }
 }
 
 /// The text model for photos which a worker recognized.
@@ -161,17 +176,7 @@ pub async fn ensure_scene_text(
 ) -> Result<ClipTextPaths, DownloadError> {
     let asset = scene_text_asset();
     ensure_mobile_models(store, legacy_dir, std::slice::from_ref(&asset), |_| {}).await?;
-    let path = |file: ModelAssetFile| {
-        #[expect(
-            clippy::expect_used,
-            reason = "The filename and asset come from the same catalog entry"
-        )]
-        store.file_path(&asset, file.name).expect("scene text file")
-    };
-    Ok(ClipTextPaths {
-        model: path(SCENE_TEXT_MODEL_FILE),
-        vocab: path(SCENE_TEXT_WORDS_FILE),
-    })
+    Ok(scene_text_paths(store))
 }
 
 pub fn is_scene_text_downloaded(store: &AssetStore) -> bool {

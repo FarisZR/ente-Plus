@@ -93,6 +93,9 @@ class ImmichPeopleService {
     WorkerScenesService.instance.enable(active);
   }
 
+  static const _patience = Duration(days: 14);
+  static const _waitingPhotos = 10;
+
   final _logger = Logger("ImmichPeople");
   final PeopleEntityStore Function() _entities;
   final int? Function() _owner;
@@ -186,6 +189,23 @@ class ImmichPeopleService {
       _logger.warning("Could not verify the People index", error, stack);
       return false;
     }
+  }
+
+  /// Whether this device can leave the recognition of photos to the worker,
+  /// unless new ones have waited for so long that it must be gone.
+  Future<bool> isWorkerInCharge() async {
+    if (!await hasWorkerIndex()) return false;
+    final people = await read();
+    if (people == null || !people.hasFaces) return true;
+    final deadline = DateTime.now().subtract(_patience).microsecondsSinceEpoch;
+    // It can skip a few photos, for example if they are damaged.
+    final waiting = (await files()).entries.where((entry) {
+      final uploaded = entry.value.updationTime ?? 0;
+      return uploaded > people.updatedAt &&
+          uploaded < deadline &&
+          !people.isAnalyzed(entry.key);
+    });
+    return waiting.take(_waitingPhotos).length < _waitingPhotos;
   }
 
   Future<ImmichPeople?> read() async {

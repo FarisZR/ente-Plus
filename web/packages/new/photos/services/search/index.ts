@@ -7,7 +7,7 @@ import type { EnteFile } from "ente-media/file";
 import { FileType } from "ente-media/file-type";
 import { ensureMasterKeyFromSession } from "ente-new/photos/services/account-keys";
 import i18n, { t } from "i18next";
-import { clipMatches, isMLEnabled, isMLSupported } from "../ml";
+import { clipMatches, isMLEnabled } from "../ml";
 import type { NamedPerson } from "../ml/people";
 import type {
     LabelledFileType,
@@ -92,7 +92,6 @@ const clipSuggestion = async (
     s: string,
     searchString: string,
 ): Promise<SearchSuggestion | undefined> => {
-    if (!isMLSupported) return undefined;
     if (!isMLEnabled()) return undefined;
 
     const matches = await clipMatches(s).catch((e: unknown) => {

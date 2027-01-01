@@ -12,10 +12,10 @@ import {
     pullCollections,
 } from "ente-new/photos/services/collection";
 import {
-    immichPeople,
     isMLSupported,
     mlSync,
     pullMLStatus,
+    pullRecognizedPeople,
 } from "ente-new/photos/services/ml";
 import { searchDataSync } from "ente-new/photos/services/search";
 import { pullSettings } from "ente-new/photos/services/settings";
@@ -73,11 +73,9 @@ export const pullFiles = async (opts?: PullFilesOpts) => {
 };
 
 export const postPullFiles = async (source?: string) => {
-    // The optional encrypted people index works independently of desktop ML.
-    void immichPeople()
-        .pull()
-        .catch((error: unknown) => log.warn("Failed to sync People", error));
     await Promise.all([searchDataSync(), videoProcessingSyncIfNeeded()]);
     // Initial indexing can be long; do not block the remote pull.
-    void mlSync(source ? `remote-pull:${source}` : "remote-pull");
+    void pullRecognizedPeople()
+        .catch((e: unknown) => log.warn("Failed to pull recognized people", e))
+        .then(() => mlSync(source ? `remote-pull:${source}` : "remote-pull"));
 };

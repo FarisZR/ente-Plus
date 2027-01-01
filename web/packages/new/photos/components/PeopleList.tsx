@@ -10,7 +10,6 @@ import type {
 } from "ente-new/photos/services/ml/people";
 import { t } from "i18next";
 import React, { useEffect, useState } from "react";
-import { ItemCard } from "./Tiles";
 import { UnstyledButton } from "./UnstyledButton";
 
 export interface SearchPeopleListProps {
@@ -31,7 +30,11 @@ export const SearchPeopleList: React.FC<SearchPeopleListProps> = ({
                     onClick={() => onSelectPerson(person.id)}
                 >
                     <SearchPersonAvatar>
-                        <PersonImage person={person} size={40} />
+                        <FaceCropImageView
+                            faceID={person.displayFaceID}
+                            file={person.displayFaceFile}
+                            placeholderDimension={40}
+                        />
                     </SearchPersonAvatar>
                     <Stack sx={{ flex: 1, minWidth: 0, gap: "4px" }}>
                         {person.name && (
@@ -145,7 +148,11 @@ export const FilePeopleList: React.FC<FilePeopleListProps> = ({
                     key={person.id}
                     onClick={() => onSelectPerson?.(person.id)}
                 >
-                    <PersonImage person={person} size={65} />
+                    <FaceCropImageView
+                        faceID={person.displayFaceID}
+                        file={person.displayFaceFile}
+                        placeholderDimension={65}
+                    />
                     <Typography variant="small" sx={{ color: "text.muted" }}>
                         {person.type == "cgroup" && person.isHidden
                             ? `(${t("ignored")})`
@@ -214,31 +221,6 @@ const AnnotatedFaceButton = styled(UnstyledButton)(
 );
 
 const ManuallyAssignedPersonButton = AnnotatedFaceButton;
-
-const PersonImage = ({ person, size }: { person: Person; size: number }) =>
-    person.type === "immich" ? (
-        <ItemCard
-            TileComponent={SyncedPortrait}
-            coverFile={person.displayFaceFile}
-            avatarURL={person.avatarURL}
-        />
-    ) : (
-        <FaceCropImageView
-            faceID={person.displayFaceID}
-            file={person.displayFaceFile}
-            placeholderDimension={size}
-        />
-    );
-
-const SyncedPortrait = styled("span")({
-    position: "relative",
-    display: "block",
-    width: "100%",
-    aspectRatio: "1",
-    borderRadius: "50%",
-    overflow: "hidden",
-    "& > img": { width: "100%", height: "100%", objectFit: "cover" },
-});
 
 const AddPersonButton = styled(UnstyledButton)(
     ({ theme }) => `

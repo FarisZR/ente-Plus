@@ -148,6 +148,10 @@ export interface ElectronMLWorker {
     computeCLIPTextEmbeddingIfAvailable: (
         text: string,
     ) => Promise<Float32Array | undefined>;
+    downloadSceneTextModel: () => Promise<void>;
+    computeSceneTextEmbeddingIfAvailable: (
+        text: string,
+    ) => Promise<Float32Array | undefined>;
 }
 
 export interface MLWorkerAnalyzeImageRequest {

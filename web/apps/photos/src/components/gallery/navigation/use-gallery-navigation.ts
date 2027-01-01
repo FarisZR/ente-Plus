@@ -71,7 +71,6 @@ export const useGalleryNavigation = (
     const { showPeople, dialogProps: peopleConsentDialogProps } =
         usePeopleEntry({
             isCurrentDestination: destination.section === "people",
-            isSynced: !!library.peopleState?.immich,
             onUnavailable: goHome,
             onNavigate: onPeople,
         });

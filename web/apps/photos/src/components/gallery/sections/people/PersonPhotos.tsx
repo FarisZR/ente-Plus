@@ -322,7 +322,7 @@ const PersonFilterButton = ({
                 size={showName ? 52 : 32}
                 deferLoading={showName}
             />
-            {showName && person.name && (
+            {showName && (
                 <Typography
                     component="span"
                     noWrap
@@ -336,7 +336,7 @@ const PersonFilterButton = ({
                         textAlign: "center",
                     }}
                 >
-                    {person.name.trim().split(/\s+/, 1)[0]}
+                    {person.name?.trim().split(/\s+/, 1)[0]}
                 </Typography>
             )}
         </FaceButton>
@@ -388,7 +388,6 @@ const FaceStrip = ({
                         loadPortraits ? person.displayFaceFile : undefined
                     }
                     coverFaceID={person.displayFaceID}
-                    avatarURL={person.avatarURL}
                 />
             ))}
         </Box>

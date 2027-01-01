@@ -56,7 +56,7 @@ Future<bool> useImmichForFaces(
     (pauseNativeFaces ??
         (localSettings.isMLLocalIndexingEnabled &&
             localSettings.pauseNativeFaces)) &&
-    await (people ?? ImmichPeopleService.instance).hasWorkerIndex();
+    await (people ?? ImmichPeopleService.instance).isWorkerInCharge();
 
 class IndexStatus {
   final int indexedItems, pendingItems;

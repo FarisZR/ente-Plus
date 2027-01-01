@@ -12,11 +12,8 @@ import { clearFilesDB } from "ente-gallery/services/files-db";
 import { resetUploadState } from "ente-gallery/services/upload";
 import { resetVideoState } from "ente-gallery/services/video";
 import { logoutAppLock } from "ente-new/photos/services/app-lock";
-import {
-    immichPeople,
-    logoutML,
-    terminateMLWorker,
-} from "ente-new/photos/services/ml";
+import { stop as stopRecognizer } from "ente-new/photos/services/immich";
+import { logoutML, terminateMLWorker } from "ente-new/photos/services/ml";
 import { logoutSearch } from "ente-new/photos/services/search";
 import { logoutSettings } from "ente-new/photos/services/settings";
 import { logoutUserDetails } from "ente-new/photos/services/user-details";
@@ -37,7 +34,7 @@ export const photosLogout = async () => {
     }
 
     // Stop workers and schedulers before clearing persistent state.
-    immichPeople().stop();
+    await stopRecognizer();
     try {
         await terminateMLWorker();
     } catch (e) {

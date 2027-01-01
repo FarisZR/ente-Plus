@@ -5,6 +5,7 @@ import "package:flutter_test/flutter_test.dart";
 import "package:photos/core/event_bus.dart";
 import "package:photos/events/people_changed_event.dart";
 import "package:photos/gateways/entity/models/type.dart";
+import "package:photos/models/file/file.dart";
 import "package:photos/models/immich_people.dart";
 import "package:photos/models/local_entity_data.dart";
 import "package:photos/services/immich_people_service.dart";
@@ -23,11 +24,11 @@ class _Entities extends Fake implements PeopleEntityStore {
   final writes = <Map<String, dynamic>>[];
   Completer<void>? hold;
 
-  void seed() {
+  void seed({List<Object>? faces, String id = "worker"}) {
     cursor++;
     rows.add(
       LocalEntityData(
-        id: "worker",
+        id: id,
         ownerID: 42,
         type: EntityType.person,
         updatedAt: cursor,
@@ -40,6 +41,7 @@ class _Entities extends Fake implements PeopleEntityStore {
           "fileIDs": [1, 2, 3],
           "avatar": "",
           "avatarMime": "",
+          "faces": ?faces,
         }),
       ),
     );
@@ -107,6 +109,7 @@ void main() {
   late int nativeTime;
   late List<bool> active;
   late int switches;
+  late Map<int, EnteFile> files;
   late List<PeopleEventType> events;
   late ImmichPeopleService service;
 
@@ -115,12 +118,13 @@ void main() {
     nativeTime = 0;
     active = [];
     switches = 0;
+    files = {};
     events = [];
     entities = _Entities();
     service = ImmichPeopleService(
       entities: () => entities,
       owner: () => owner,
-      files: () async => const {},
+      files: () async => files,
       nativePeople: () async => const [],
       nativeSyncTime: () => nativeTime,
       activate: (_, value) => active.add(value),
@@ -221,6 +225,30 @@ void main() {
     nativeTime++;
     expect(service.version, greaterThan(version));
     expect(await service.read(), isNot(same(before)));
+  });
+
+  test("recognition continues here once the worker is gone", () async {
+    const day = Duration.microsecondsPerDay;
+    final now = DateTime.now().microsecondsSinceEpoch;
+    entities.cursor = now - 60 * day;
+    expect(await service.isWorkerInCharge(), isFalse);
+    entities.seed();
+    EnteFile uploaded(int daysAgo) =>
+        EnteFile()..updationTime = now - daysAgo * day;
+    // An earlier worker does not say which photos it looked at.
+    files = {for (var id = 10; id < 30; id++) id: uploaded(20)};
+    expect(await service.isWorkerInCharge(), isTrue);
+
+    entities.seed(faces: [], id: "updated");
+    service.clearSession();
+    expect(await service.isWorkerInCharge(), isFalse);
+    // Photos from before its last record, recent ones and a few others.
+    files = {
+      for (var id = 10; id < 30; id++) id: uploaded(70),
+      for (var id = 30; id < 50; id++) id: uploaded(5),
+      for (var id = 50; id < 59; id++) id: uploaded(20),
+    };
+    expect(await service.isWorkerInCharge(), isTrue);
   });
 
   test("what was saved before a failure stays visible", () async {

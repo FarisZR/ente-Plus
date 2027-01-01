@@ -1,17 +1,123 @@
 import type { EnteFile } from "ente-media/file";
 import {
-    projectImmichPeople,
-    readImmichIndex,
-    type ImmichLibrary,
+    mergePeopleEdits,
+    newPersonEdits,
+    personEdits,
+    removePersonEdits,
+    removePhotosEdits,
+    suggestionEdits,
+} from "ente-new/photos/services/immich/edits";
+import {
+    ImmichEditRecord,
+    ImmichPeople,
+    PeopleRecord,
+    type ImmichEdit,
 } from "ente-new/photos/services/immich/people";
-import type { LocalUserEntity } from "ente-new/photos/services/user-entity/db";
-import { describe, expect, test } from "vitest";
+import {
+    suggestionsAndChoices,
+    viewPeople,
+    type ImmichLibrary,
+} from "ente-new/photos/services/immich/view";
+import type { CGroup } from "ente-new/photos/services/user-entity";
+import { beforeEach, describe, expect, test } from "vitest";
 import { getAvailableFileActions } from "../src/utils/file-actions";
-import { sortPeople } from "../src/utils/people-sort";
 
-const file = (id: number) => ({ id }) as EnteFile;
+// The same rules as in the Android app, see `immich_people_test.dart` and
+// `worker_people_test.dart`.
+
+const a = "00000000-0000-4000-8000-00000000000a";
+const b = "00000000-0000-4000-8000-00000000000b";
+const c = "00000000-0000-4000-8000-00000000000c";
+const d = "00000000-0000-4000-8000-00000000000d";
+const absent = "10000000-0000-4000-8000-000000000000";
+const [groupA, groupB, groupC] = [a, b, c].map((id) => `cluster_${id}`) as [
+    string,
+    string,
+    string,
+];
+
+const people = { v: 1, namespace: "ente-plus.people" };
+const face = (fileID: number, left = 0, count = 1) => [
+    fileID,
+    [left, 0, left + 1000, 1000],
+    80,
+    count,
+    0,
+];
+const faceID = (fileID: number, left = 0) =>
+    `${fileID}_${left}_0_${left + 1000}_1000`;
+
+const row = (data: Record<string, unknown>, updatedAt = 1) => ({
+    id: `entity-${String(data.sourceId)}-${updatedAt}`,
+    data,
+    updatedAt,
+});
+type Row = ReturnType<typeof row>;
+
+const person = (
+    sourceId: string,
+    fileIDs: number[],
+    extra: Record<string, unknown> = {},
+    updatedAt = 1,
+) =>
+    row(
+        {
+            ...people,
+            kind: "person",
+            sourceId,
+            name: "",
+            avatar: "AQID",
+            avatarMime: "image/jpeg",
+            fileIDs,
+            faces: fileIDs.map((id) => face(id)),
+            ...extra,
+        },
+        updatedAt,
+    );
+
+let time = 1;
+beforeEach(() => {
+    time = 1;
+});
+const edit = (change: ImmichEdit) =>
+    row({ ...people, kind: "edit", ...change }, ++time);
+
+const native = (
+    id: string,
+    name: string,
+    files: number[],
+    details = {},
+): CGroup => ({
+    id,
+    updatedAt: 1,
+    data: {
+        name,
+        assigned: [
+            { id: "cluster_x", faces: files.map((file) => `${file}_1_1_2_2`) },
+        ],
+        rejectedFaceIDs: [],
+        manuallyAssigned: [],
+        isHidden: false,
+        ...details,
+    },
+});
+
+const resolve = (rows: Row[], natives: CGroup[] = []) =>
+    ImmichPeople.resolve(rows, natives)!;
+
+const fileIDs = (faceIDs: Iterable<string>) =>
+    [...faceIDs].map((id) => parseInt(id)).sort((x, y) => x - y);
+const groups = (index: ImmichPeople) =>
+    Object.fromEntries(
+        [...index.clusters].map(([id, faces]) => [id, fileIDs(faces)]),
+    );
+const assigned = (index: ImmichPeople, id: string) =>
+    index.persons.get(id)?.data.assigned.map((cluster) => cluster.id);
+
+const file = (id: number) =>
+    ({ id, metadata: { creationTime: id * 3600e6 } }) as EnteFile;
 const library = (overrides?: Partial<ImmichLibrary>): ImmichLibrary => ({
-    collectionFiles: [1, 2, 3, 4, 5, 6, 7].map(file),
+    collectionFiles: Array.from({ length: 30 }, (_, i) => file(i + 1)),
     hiddenFileIDs: new Set(),
     tempHiddenFileIDs: new Set(),
     tempDeletedFileIDs: new Set(),
@@ -19,93 +125,266 @@ const library = (overrides?: Partial<ImmichLibrary>): ImmichLibrary => ({
     ...overrides,
 });
 
-const a = "00000000-0000-4000-8000-000000000001";
-const b = "00000000-0000-4000-8000-000000000002";
-const c = "00000000-0000-4000-8000-000000000003";
-const d = "00000000-0000-4000-8000-000000000004";
-
-const person = (
-    sourceId: string,
-    fileIDs: number[],
-    extra = {},
-): LocalUserEntity => ({
-    id: `worker-${sourceId}`,
-    updatedAt: 1,
-    data: {
-        namespace: "ente-plus.people",
-        v: 1,
-        kind: "person",
-        sourceId,
-        name: "",
-        fileIDs,
-        avatar: "YWJj",
-        avatarMime: "image/jpeg",
-        ...extra,
-    },
-});
-const edit = (
-    sourceId: string,
-    fields: object,
-    updatedAt = 2,
-    id = JSON.stringify(fields),
-): LocalUserEntity => ({
-    id,
-    updatedAt,
-    data: {
-        namespace: "ente-plus.people",
-        v: 1,
-        kind: "edit",
-        sourceId,
-        ...fields,
-    },
-});
-
-const project = (...rows: LocalUserEntity[]) =>
-    projectImmichPeople(readImmichIndex(rows), library());
-
-describe("Synced People", () => {
-    test("faces and details from newer apps change nothing here", () => {
-        const plain = project(person(a, [1, 2]), person(b, [3]));
-        const newer = project(
-            person(a, [1, 2], { faces: [[1, [0, 0, 50000, 50000], 90, 1]] }),
-            person(b, [3]),
-            edit(a, { birthDate: "1990-02-28" }),
-            edit(a, { birthDate: null }, 3),
-            edit(b, { isMe: true }),
-            edit(b, { hideFromMemories: true }),
-        );
-        expect(newer).toEqual(plain);
-    });
-
-    test("requires an exact namespace on both profiles and edits", () => {
-        for (const namespace of [
-            undefined,
-            null,
-            "ente-plus.people ",
-            "other",
-            1,
-        ]) {
-            const state = project(
-                person(a, [1], { name: "Alex" }),
-                person(b, [2], { namespace }),
-                edit(a, { name: "Old name", namespace }),
-                edit(a, { hidden: true, namespace }),
-                edit(a, { mergeInto: b, namespace }),
-            );
-            expect(state.people).toHaveLength(1);
-            expect(state.people[0]).toMatchObject({ id: a, name: "Alex" });
-            expect(state.immich?.corrections).toEqual([]);
+describe("Records of the worker", () => {
+    test("every edit is one change that older versions can skip", () => {
+        const changes: ImmichEdit[] = [
+            { sourceId: a, name: "Sam" },
+            { sourceId: a, hidden: true },
+            { sourceId: a, pinned: true },
+            { sourceId: a, mergeInto: null },
+            { sourceId: a, fileID: 3, excluded: true },
+            { sourceId: a, fileID: 3, included: true, face: [0, 0, 9, 9] },
+            { sourceId: a, notPerson: b, rejected: true },
+            { sourceId: a, birthDate: "1990-02-03" },
+            { sourceId: a, email: "a@example.org", userID: 7 },
+            { sourceId: a, avatarFaceID: faceID(3) },
+            { sourceId: a, hideFromMemories: true },
+            { sourceId: a, created: true },
+            { sourceId: a, splitFrom: b, faces: [faceID(3)] },
+        ];
+        const isEdit = (data: unknown) =>
+            ImmichEditRecord.safeParse(data).success;
+        for (const change of changes) {
+            const { data } = edit(change);
+            expect(isEdit(data), JSON.stringify(change)).toBe(true);
+            expect(isEdit({ ...data, future: 1 })).toBe(false);
         }
+        for (const bad of [
+            { birthDate: "1990-13-40" },
+            { fileID: 0, excluded: true },
+            { fileID: 3, included: true, face: [9, 9, 0, 0] },
+            { mergeInto: "someone" },
+            { splitFrom: b, faces: ["3"] },
+        ])
+            expect(
+                isEdit({ ...people, kind: "edit", sourceId: a, ...bad }),
+            ).toBe(false);
     });
 
-    test("limits matches, counts and portraits to current, visible Ente files", () => {
-        const index = readImmichIndex([
-            person(a, [1, 2, 3, 4, 5, 6, 8, 1], { avatarFileID: 3 }),
-            person(b, [2, 3, 4, 5, 8]),
-            person(c, [7, 8]),
-            person(d, [7, 8], { avatarFileID: 7, avatarMime: "image/webp" }),
+    test("foreign, malformed and future rows are not people", () => {
+        const { data } = person(a, [1]);
+        expect(PeopleRecord.safeParse(data).success).toBe(true);
+        for (const change of [
+            { namespace: "ente" },
+            { v: 2 },
+            { kind: "other" },
+            { sourceId: "x" },
+            { fileIDs: "1" },
+            { fileIDs: [0] },
+        ])
+            expect(
+                ImmichPeople.resolve([row({ ...data, ...change })]),
+            ).toBeUndefined();
+        expect(
+            ImmichPeople.resolve([edit({ sourceId: a, name: "A" })]),
+        ).toBeUndefined();
+    });
+});
+
+describe("The worker's people", () => {
+    test("become a person with a name or once ignored", () => {
+        const rows = [person(a, [1, 2]), person(b, [3])];
+        let index = resolve(rows);
+        expect(index.persons.size).toBe(0);
+        expect(groups(index)).toEqual({ [groupA]: [1, 2], [groupB]: [3] });
+        rows.push(
+            edit({ sourceId: a, name: " Alex " }),
+            edit({ sourceId: b, hidden: true }),
+        );
+        index = resolve(rows);
+        expect(index.persons.get(a)!.data).toMatchObject({
+            name: "Alex",
+            isHidden: false,
+        });
+        expect(index.persons.get(b)!.data.isHidden).toBe(true);
+        expect([...index.clusterToPerson]).toEqual([
+            [groupA, a],
+            [groupB, b],
         ]);
-        const state = projectImmichPeople(
+        rows.push(
+            edit({ sourceId: a, name: "" }),
+            edit({ sourceId: b, hidden: false }),
+        );
+        expect(resolve(rows).persons.size).toBe(0);
+    });
+
+    test("show a merge before and after naming, and can undo it", () => {
+        const rows = [
+            person(a, [1]),
+            person(b, [2]),
+            person(c, [3]),
+            edit({ sourceId: b, mergeInto: a }),
+            edit({ sourceId: c, mergeInto: b }),
+        ];
+        expect(groups(resolve(rows))).toEqual({ [groupA]: [1, 2, 3] });
+        rows.push(edit({ sourceId: a, name: "Alex" }));
+        expect(assigned(resolve(rows), a)).toEqual([groupA, groupB, groupC]);
+        rows.push(edit({ sourceId: b, mergeInto: null }));
+        const index = resolve(rows);
+        expect(assigned(index, a)).toEqual([groupA]);
+        expect(groups(index)).toEqual({ [groupA]: [1], [groupB]: [2, 3] });
+    });
+
+    test("resolve cycles and missing targets the same everywhere", () => {
+        const rows = [
+            ...[a, b, c, d].map((id, i) => person(id, [i + 1])),
+            edit({ sourceId: a, mergeInto: b }),
+            edit({ sourceId: b, mergeInto: c }),
+            edit({ sourceId: c, mergeInto: b }),
+            edit({ sourceId: d, mergeInto: absent }),
+        ];
+        const expected = { [groupB]: [1, 2, 3], [`cluster_${d}`]: [4] };
+        expect(groups(resolve(rows))).toEqual(expected);
+        expect(groups(resolve(rows.reverse()))).toEqual(expected);
+    });
+
+    test("follow the worker's links except against what someone decided", () => {
+        const rows = [
+            person(a, [1]),
+            person(b, [2], { suggestedMergeInto: a }),
+            person(c, [1, 3], {
+                suggestedMergeInto: a,
+                faces: [face(1, 5000), face(3)],
+            }),
+        ];
+        // Two faces in one photo are two people.
+        expect(groups(resolve(rows))).toEqual({
+            [groupA]: [1, 2],
+            [groupC]: [1, 3],
+        });
+        const separate = { sourceId: b, mergeInto: null };
+        for (const change of [
+            { sourceId: b, name: "Bo" },
+            { sourceId: b, hidden: true },
+            { sourceId: a, notPerson: b, rejected: true },
+            separate,
+        ])
+            expect(resolve([...rows, edit(change)]).roots.get(b)).toBe(b);
+        rows.push(
+            edit(separate),
+            person(b, [2, 5], { suggestedMergeInto: a }, 50),
+        );
+        expect(resolve(rows).roots.get(b)).toBe(b);
+    });
+
+    test("contain photos and faces which were added by hand", () => {
+        const rows = [
+            person(a, [1], { name: "Alex" }),
+            row({
+                namespace: "ente-plus.index",
+                v: 1,
+                kind: "faces",
+                faces: [face(8, 500)],
+                noFaces: [9],
+            }),
+            edit({ sourceId: a, fileID: 9, included: true, face: null }),
+            // The detector has moved the box since.
+            edit({
+                sourceId: a,
+                fileID: 8,
+                included: true,
+                face: [600, 0, 1600, 1000],
+            }),
+        ];
+        const index = resolve(rows);
+        expect(index.persons.get(a)!.data.manuallyAssigned).toEqual([9]);
+        expect(assigned(index, a)).toEqual([
+            groupA,
+            `cluster_${faceID(8, 500)}`,
+        ]);
+        expect([8, 9, 10].map((id) => index.isAnalyzed(id))).toEqual([
+            true,
+            true,
+            false,
+        ]);
+    });
+
+    test("can be split and joined again", () => {
+        const rows = [
+            person(a, [1, 2, 3], { name: "Alex" }),
+            edit({ sourceId: b, splitFrom: a, faces: [faceID(2), faceID(3)] }),
+            edit({ sourceId: c, splitFrom: b, faces: [faceID(3)] }),
+        ];
+        const parts = { [groupA]: [1], [groupB]: [2], [groupC]: [3] };
+        expect(groups(resolve(rows))).toEqual(parts);
+        rows.push(person(a, [1, 2, 3, 4], { name: "Alex" }, 90));
+        expect(groups(resolve(rows))).toEqual({ ...parts, [groupA]: [1, 4] });
+        rows.push(
+            edit({ sourceId: b, mergeInto: a }),
+            edit({ sourceId: c, mergeInto: a }),
+        );
+        expect(assigned(resolve(rows), a)).toHaveLength(3);
+    });
+
+    test("keep the name and details from before the worker", () => {
+        const rows = [
+            person(a, [1, 2, 3, 4, 5, 6]),
+            person(b, [1, 2, 3, 20, 21]),
+        ];
+        const before = [
+            native("ente", "Alex", [1, 2, 3, 4, 5], {
+                birthDate: "1980-05-06",
+                isPinned: true,
+            }),
+        ];
+        const index = resolve(rows, before);
+        expect([...index.persons.keys()]).toEqual([a]);
+        expect(index.persons.get(a)!.data).toMatchObject({
+            name: "Alex",
+            birthDate: "1980-05-06",
+            isPinned: true,
+        });
+        rows.push(
+            edit({ sourceId: a, birthDate: null }),
+            edit({ sourceId: a, pinned: false }),
+        );
+        const { data } = resolve(rows, before).persons.get(a)!;
+        expect(data.birthDate).toBeUndefined();
+        expect(data.isPinned).toBe(false);
+    });
+
+    test("are compared with each other for suggestions", () => {
+        const rows = [
+            person(a, [1, 2], { name: "Alex" }),
+            person(b, [3, 4, 5], {
+                similar: [
+                    [a, 400],
+                    [absent, 100],
+                ],
+            }),
+            // Together in a photo, or too few photos to tell.
+            person(c, [1, 2, 6], { similar: [[a, 300]] }),
+            person(d, [7], { similar: [[a, 200]] }),
+        ];
+        expect([...resolve(rows).suggestions]).toEqual([[a, [groupB]]]);
+        rows.push(edit({ sourceId: a, notPerson: b, rejected: true }));
+        const index = resolve(rows);
+        expect(index.suggestions.size).toBe(0);
+        expect(index.rejections.get(a)).toEqual(new Set([groupB]));
+    });
+
+    test("still group photos for an earlier worker without faces", () => {
+        const index = resolve([
+            person(a, [1, 2], { name: "Alex", faces: undefined }),
+        ]);
+        expect(index.hasFaces).toBe(false);
+        expect([...index.facesByFile.keys()]).toEqual([1, 2]);
+        const { people } = viewPeople(index, library()).state;
+        expect(people[0]!.fileIDs).toEqual([2, 1]);
+    });
+});
+
+describe("Ente's screens", () => {
+    test("only show what is in the visible photos", () => {
+        const index = resolve([
+            person(a, [1, 2, 3, 4, 5, 6, 40], {
+                name: "Alex",
+                avatarFileID: 3,
+            }),
+            person(b, [2, 3, 4, 5, 40]),
+            person(c, [7, 40], { avatarFileID: 7, avatarMime: "image/webp" }),
+        ]);
+        const { state, portraits } = viewPeople(
             index,
             library({
                 hiddenFileIDs: new Set([2]),
@@ -114,299 +393,199 @@ describe("Synced People", () => {
                 trashItems: [{ file: file(5) }],
             }),
         );
-        expect(state.people.map(({ id }) => id)).toEqual([a, c, d]);
-        expect(state.visiblePeople).toEqual(state.people);
-        expect(state.people[0]?.fileIDs).toEqual([1, 6]);
-        expect(state.people[0]?.displayFaceFile.id).toBe(1);
-        expect(state.people.map((p) => p.avatarURL)).toEqual([
-            undefined,
-            undefined,
-            "data:image/webp;base64,YWJj",
+        expect(state.people).toMatchObject([
+            { id: a, type: "cgroup", fileIDs: [6, 1] },
+            { id: groupC, type: "cluster", fileIDs: [7] },
         ]);
-        expect(state.people.flatMap((p) => p.fileIDs)).toEqual([1, 6, 7, 7]);
-    });
-
-    test("applies independent field and file overrides after refresh, with stable ties", () => {
-        const state = project(
-            edit(a, { name: "First" }, 5, "a"),
-            edit(a, { fileID: 2, excluded: false }, 4),
-            {
-                ...person(a, [1, 2, 3], { name: "worker", avatarFileID: 1 }),
-                updatedAt: 9,
-            },
-            edit(a, { name: "Last" }, 5, "z"),
-            edit(a, { fileID: 2, excluded: true }),
-            edit(a, { fileID: 1, excluded: true }),
-            edit(a, { hidden: true }),
-            edit(a, { hidden: false }, 3),
-            edit(a, { name: "Invalid edit", hidden: true }, 7),
-            edit(a, { name: "Old" }, 1),
-            person(a, [4, 5]),
-            person(b, [6], { v: 2 }),
-        );
-        expect(state.people).toHaveLength(1);
-        expect(state.people[0]).toMatchObject({
-            id: a,
-            name: "Last",
-            fileIDs: [2, 3],
-            avatarURL: undefined,
-        });
-        expect(state.immich?.corrections.map(({ undo }) => undo)).toEqual([
-            { sourceId: a, fileID: 1, excluded: false },
+        expect([...portraits]).toEqual([
+            [faceID(7), "data:image/webp;base64,AQID"],
         ]);
+        // Ente lists smaller groups under "More faces".
+        expect(state.visiblePeople.map(({ id }) => id)).toEqual([a]);
+        expect(state.personByFaceID.get(faceID(6))!.id).toBe(a);
     });
 
-    test("deduplicates chains, applies child and root exclusions, and undoes a merge", () => {
-        const rows = [
-            person(a, [1, 2], { name: "Alex", avatarFileID: 1 }),
-            person(b, [2, 3, 4], { name: "Ali" }),
-            person(c, [4, 5, 6]),
-            edit(b, { mergeInto: a }),
-            edit(c, { mergeInto: b }),
-            edit(a, { fileID: 5, excluded: true }),
-            edit(b, { fileID: 3, excluded: true }),
-            edit(c, { fileID: 4, excluded: true }),
-        ];
-        const merged = project(...rows);
-        expect(merged.visiblePeople).toHaveLength(1);
-        expect(merged.visiblePeople[0]).toMatchObject({
-            id: a,
-            name: "Alex",
-            avatarURL: "data:image/jpeg;base64,YWJj",
-            fileIDs: [1, 2, 4, 6],
-        });
-        expect(merged.immich?.corrections).toHaveLength(5);
-        const undone = project(...rows, edit(b, { mergeInto: null }, 3));
-        expect(undone.people.find((p) => p.id === b)?.fileIDs).toEqual([
-            2, 4, 5, 6,
-        ]);
-        expect(undone.people.find((p) => p.id === a)?.fileIDs).toEqual([1, 2]);
-    });
-
-    test("hides whole roots or individual children and never surfaces hidden Ente files in undo", () => {
-        const rows = [
-            person(a, [1]),
-            person(b, [2, 8]),
-            person(c, [8]),
-            edit(b, { mergeInto: a }),
-            edit(c, { hidden: true }),
-            edit(c, { fileID: 8, excluded: true }),
-        ];
-        const child = project(...rows, edit(b, { hidden: true }));
-        expect(child.people[0]?.fileIDs).toEqual([1]);
-        const root = project(...rows, edit(a, { hidden: true }));
-        expect(root.visiblePeople).toEqual([]);
-        expect(root.immich?.byID.size).toBe(0);
-        expect(
-            root.immich!.corrections.map((c) => c.file.id).toSorted(),
-        ).toEqual([1, 2]);
-    });
-
-    test("can restore an ignored merge after the root's original photos disappear", () => {
-        const rows = [
-            person(a, [8], { name: "Alex", avatarFileID: 8 }),
-            person(b, [2]),
-            edit(b, { mergeInto: a }),
-            edit(a, { hidden: true }),
-        ];
-        const hidden = project(...rows);
-        expect(hidden.immich?.byID.size).toBe(0);
-        expect(hidden.immich?.corrections).toContainEqual({
-            name: "Alex",
-            file: file(2),
-            avatarURL: undefined,
-            undo: { sourceId: a, hidden: false },
-        });
-        const restored = project(...rows, edit(a, { hidden: false }, 3));
-        expect(restored.immich?.byID.get(a)).toMatchObject({
-            name: "Alex",
-            fileIDs: [2],
-            avatarURL: undefined,
-        });
-    });
-
-    test("chooses the smallest member of a cycle, excluding a smaller incoming source", () => {
-        const rows = [
-            person(a, [1]),
-            person(b, [2]),
-            person(c, [3]),
-            person(d, [4]),
-            edit(a, { mergeInto: c }),
-            edit(b, { mergeInto: d }),
-            edit(c, { mergeInto: b }),
-            edit(d, { mergeInto: c }),
-        ];
-        for (const input of [rows, rows.toReversed()]) {
-            const state = project(...input);
-            expect(state.people.map(({ id }) => id)).toEqual([b]);
-            expect(state.people[0]?.fileIDs.toSorted()).toEqual([1, 2, 3, 4]);
-        }
-    });
-
-    test("ignores self or absent targets, unsafe MIME types and malformed records", () => {
-        const state = project(
-            person(a, [2], { name: "A", avatarMime: "image/svg+xml" }),
-            person(b, [1, 2]),
-            person(c, [-1]),
-            edit(a, { mergeInto: a }),
-            edit(b, { mergeInto: d }),
+    test("keep larger groups and point out unrecognized faces", () => {
+        const many = Array.from({ length: 10 }, (_, i) => i + 1);
+        const { state } = viewPeople(
+            resolve([
+                person(a, many),
+                person(b, [11], { faces: [face(11, 0, 3)] }),
+            ]),
+            library(),
         );
-        expect(state.people.map((p) => p.id)).toEqual([a, b]);
-        expect(state.people[0]?.avatarURL).toBeUndefined();
-        expect(state.immich!.corrections).toEqual([]);
-    });
-
-    test("keeps all unnamed groups and sorts named people first", () => {
-        const state = project(
-            person(a, [1, 2, 3], { name: "Former name" }),
-            person(b, [1]),
-            person(c, [3]),
-            edit(a, { name: "" }),
-            edit(c, { name: "  Carlos " }),
-        );
-        expect(
-            sortPeople(state.visiblePeople, "count-desc").map((p) => p.name),
-        ).toEqual(["Carlos", undefined, undefined]);
+        expect(state.visiblePeople.map(({ id }) => id)).toEqual([groupA]);
+        expect(state.filesWithUnassignedFaces).toEqual(new Set([11]));
     });
 });
 
-describe("Automatic People merges", () => {
-    const suggested = (id: string, target: string, files: number[]) =>
-        person(id, files, { suggestedMergeInto: target });
-
-    test("uses the kept portrait and offers a lasting undo for the suggested profile", () => {
-        const rows = [
-            person(a, [1], { name: "Alex", avatarFileID: 1 }),
-            suggested(b, a, [2, 3, 4]),
-            edit(b, { fileID: 3, excluded: true }),
-            edit(a, { fileID: 4, excluded: true }),
-        ];
-        const merged = project(...rows);
-        expect(merged.people).toHaveLength(1);
-        expect(merged.people[0]).toMatchObject({
-            id: a,
-            name: "Alex",
-            avatarURL: "data:image/jpeg;base64,YWJj",
-            fileIDs: [1, 2],
-        });
-        const undo = merged.immich?.corrections.find(
-            (item) => "mergeInto" in item.undo,
-        );
-        expect(undo).toMatchObject({
-            file: file(2),
-            undo: { sourceId: b, mergeInto: null },
-        });
-        const split = edit(b, undo!.undo, 3);
-        const updated = { ...suggested(b, c, [2, 3]), updatedAt: 4 };
-        expect(project(...rows, split).people).toHaveLength(2);
-        expect(
-            project(...rows, split, updated, person(c, [5])).people,
-        ).toHaveLength(3);
-        // A fresh worker snapshot can also withdraw a suggestion on its own.
-        expect(
-            project(...rows, { ...person(b, [2]), updatedAt: 4 }).people,
-        ).toHaveLength(2);
-    });
-
-    test("only folds currently unnamed, unhidden sources, and respects a hidden target", () => {
-        const rows = [person(a, [1]), suggested(b, a, [2])];
-        expect(project(...rows, edit(b, { name: "Sam" })).people).toHaveLength(
-            2,
-        );
-        const named = person(b, [2], { name: "Sam", suggestedMergeInto: a });
-        expect(project(rows[0]!, named).people).toHaveLength(2);
-        expect(
-            project(rows[0]!, named, edit(b, { name: "  " })).people,
-        ).toHaveLength(1);
-        const hidden = edit(b, { hidden: true });
-        expect(readImmichIndex([...rows, hidden]).roots.get(b)).toBe(b);
-        expect(
-            project(...rows, hidden, edit(b, { hidden: false }, 4)).people,
-        ).toHaveLength(1);
-        expect(project(...rows, edit(a, { hidden: true })).people).toEqual([]);
-    });
-
-    test("protects both ends of previous manual merges after a split or a change of target", () => {
-        const profiles = [
-            person(a, [1]),
-            suggested(b, a, [2]),
-            suggested(c, a, [3]),
-        ];
-        const merged = edit(c, { mergeInto: b });
-        const split = edit(c, { mergeInto: null }, 3);
-        expect(project(...profiles, merged, split).people).toHaveLength(3);
-        const changed = edit(c, { mergeInto: d }, 3);
-        expect(project(...profiles, merged, changed).people).toHaveLength(3);
-        expect(
-            project(...profiles, edit(d, { mergeInto: b })).people,
-        ).toHaveLength(2);
-        expect(
-            project(...profiles, edit(b, { mergeInto: b })).people,
-        ).toHaveLength(1);
-    });
-
-    test("follows a manual merge but checks shared photos across the whole manual group", () => {
-        const rows = [
-            person(a, [1, 8]),
-            person(b, [2]),
-            suggested(c, b, [3]),
-            suggested(d, b, [4, 8]),
-            edit(b, { mergeInto: a }),
-            edit(a, { fileID: 8, excluded: true }),
-        ];
-        const state = project(...rows);
-        expect(state.immich?.byID.get(a)?.fileIDs).toEqual([1, 2, 3]);
-        expect(state.immich?.byID.get(d)?.fileIDs).toEqual([4]);
-    });
-
-    test("accepts disjoint siblings and breaks sibling conflicts by UUID, independent of sync order", () => {
-        const rows = [
-            person(a, [1]),
-            { ...suggested(b, a, [2, 5]), updatedAt: 5 },
-            suggested(c, a, [3, 5]),
-            suggested(d, a, [4]),
-        ];
-        for (const input of [rows, rows.toReversed()]) {
-            const state = project(...input);
-            expect(state.immich?.byID.get(a)?.fileIDs.toSorted()).toEqual([
-                1, 2, 4, 5,
-            ]);
-            expect(state.immich?.byID.get(c)?.fileIDs).toEqual([3, 5]);
+describe("Changes made in Ente's screens", () => {
+    let rows: Row[];
+    const index = () => resolve(rows);
+    const save = (edits: ImmichEdit[]) => {
+        for (const change of edits) {
+            const added = edit(change);
+            expect(ImmichEditRecord.safeParse(added.data).success).toBe(true);
+            rows.push(added);
         }
+    };
+    const name = (clusterID: string, name: string, newID = d) => {
+        const [id, edits] = newPersonEdits(
+            index(),
+            { name, isHidden: false },
+            clusterID,
+            () => newID,
+        );
+        save(edits);
+        return id;
+    };
+    const data = (id: string) => index().persons.get(id)!.data;
+
+    test("name, edit and forget someone", () => {
+        rows = [person(a, [1, 2, 3])];
+        expect(name(groupA, "Alex")).toBe(a);
+        const before = data(a);
+        save(
+            personEdits(index(), a, {
+                ...before,
+                name: "Alexa",
+                birthDate: "1991-02-03",
+                isPinned: true,
+                hideFromMemories: true,
+            }),
+        );
+        expect(data(a)).toMatchObject({
+            name: "Alexa",
+            birthDate: "1991-02-03",
+            isPinned: true,
+            hideFromMemories: true,
+        });
+        expect(personEdits(index(), a, data(a))).toEqual([]);
+        save(personEdits(index(), a, { ...data(a), birthDate: undefined }));
+        expect(data(a).birthDate).toBeUndefined();
+        save(removePersonEdits(index(), a));
+        expect(index().persons.size).toBe(0);
+        expect(groups(index())).toEqual({ [groupA]: [1, 2, 3] });
     });
 
-    test("rejects automatic chains and cycles without blocking a target with an ineligible suggestion", () => {
-        const chain = [suggested(a, b, [1]), suggested(b, c, [2])];
-        const state = project(...chain, person(c, [3]));
-        expect(state.immich?.byID.get(a)?.fileIDs).toEqual([1]);
-        expect(state.immich?.byID.get(c)?.fileIDs).toEqual([2, 3]);
-        expect(project(...chain, suggested(c, a, [3])).people).toHaveLength(3);
-        expect(
-            project(...chain, person(c, [2, 3])).immich?.byID.get(b)?.fileIDs,
-        ).toEqual([1, 2]);
-    });
-
-    test("keeps the person when a suggestion is malformed, absent or self-referential", () => {
-        for (const suggestedMergeInto of [
-            null,
-            4,
-            "bad",
-            { id: a },
-            [a],
-            d,
-            b,
-        ]) {
-            const state = project(
-                person(a, [1]),
-                person(b, [2], { suggestedMergeInto }),
+    test("answer and undo suggestions", () => {
+        rows = [
+            person(a, [1, 2]),
+            person(b, [3, 4, 5], { similar: [[a, 380]] }),
+            person(c, [6, 7, 8], { similar: [[a, 390]] }),
+        ];
+        name(groupA, "Alex");
+        const shown = () => {
+            const people = index();
+            const { choices, suggestions } = suggestionsAndChoices(
+                people,
+                viewPeople(people, library()),
+                a,
             );
-            expect(state.people).toHaveLength(2);
-            expect(state.immich?.corrections).toEqual([]);
-        }
+            return {
+                suggestions: suggestions.map(({ id }) => id),
+                choices: choices.map(({ id, assigned, fixed }) => [
+                    id,
+                    assigned,
+                    !!fixed,
+                ]),
+            };
+        };
+        expect(shown()).toEqual({
+            suggestions: [groupB, groupC],
+            choices: [[groupA, true, true]],
+        });
+        save(
+            suggestionEdits(
+                index(),
+                a,
+                new Map([
+                    [groupB, "assign"],
+                    [groupC, "rejectSuggestion"],
+                ]),
+            ),
+        );
+        expect(shown()).toEqual({
+            suggestions: [],
+            choices: [
+                [groupA, true, true],
+                [groupB, true, false],
+                [groupC, false, false],
+            ],
+        });
+        save(
+            suggestionEdits(
+                index(),
+                a,
+                new Map([
+                    [groupB, "reset"],
+                    [groupC, "reset"],
+                ]),
+            ),
+        );
+        expect(shown().choices).toEqual([[groupA, true, true]]);
+    });
+
+    test("make one person out of several", () => {
+        rows = [
+            person(a, [1, 2]),
+            person(b, [3]),
+            person(c, [4], { name: "Sasha" }),
+        ];
+        const [id, edits] = mergePeopleEdits(
+            index(),
+            groupA,
+            [groupB, c],
+            () => d,
+        );
+        save(edits);
+        expect(id).toBe(groupA);
+        expect(groups(index())).toEqual({ [groupA]: [1, 2, 3, 4] });
+        name(groupA, "Alex");
+        expect(assigned(index(), a)).toEqual([groupA, groupB, groupC]);
+        save(
+            suggestionEdits(
+                index(),
+                a,
+                new Map([[groupB, "rejectSavedChoice"]]),
+            ),
+        );
+        expect(assigned(index(), a)).toEqual([groupA, groupC]);
+    });
+
+    test("remove wrong photos, which can be named or brought back", () => {
+        rows = [person(a, [1, 2, 3])];
+        name(groupA, "Alex");
+        save(removePhotosEdits(index(), a, [2, 3]));
+        expect(groups(index())[groupA]).toEqual([1]);
+        const loose = `cluster_${faceID(3)}`;
+        expect(name(loose, "Bo")).toBe(d);
+        expect(assigned(index(), d)).toEqual([loose]);
+        // The plus button next to a face assigns it.
+        save(
+            personEdits(index(), a, {
+                ...data(a),
+                assigned: [
+                    ...data(a).assigned,
+                    { id: loose, faces: [faceID(3)] },
+                ],
+            }),
+        );
+        expect(groups(index())[groupA]).toEqual([1, 3]);
+        expect(assigned(index(), d) ?? []).toEqual([]);
+    });
+
+    test("assign photos by hand", () => {
+        rows = [person(a, [1])];
+        name(groupA, "Alex");
+        save(personEdits(index(), a, { ...data(a), manuallyAssigned: [7, 8] }));
+        expect(data(a).manuallyAssigned).toEqual([7, 8]);
+        save(removePhotosEdits(index(), a, [7]));
+        expect(data(a).manuallyAssigned).toEqual([8]);
     });
 });
 
-test("removing a mistaken match is specific to the synced person's gallery", () => {
+test("a mistaken match can only be removed while showing a person", () => {
     const context = {
         hasOwnFiles: true,
         hasOnlyOwnFiles: true,
@@ -416,15 +595,13 @@ test("removing a mistaken match is specific to the synced person's gallery", () 
         collectionSummary: undefined,
         barMode: "people" as const,
     };
-    expect(getAvailableFileActions(context)).not.toContain("removeFromPerson");
-    expect(
-        getAvailableFileActions({ ...context, showRemoveFromPerson: true }),
-    ).toContain("removeFromPerson");
-    expect(
-        getAvailableFileActions({
-            ...context,
-            showRemoveFromPerson: true,
-            isInSearchMode: true,
-        }),
-    ).not.toContain("removeFromPerson");
+    const offers = (change: object) =>
+        getAvailableFileActions({ ...context, ...change }).includes(
+            "removeFromPerson",
+        );
+    expect(offers({})).toBe(false);
+    expect(offers({ showRemoveFromPerson: true })).toBe(true);
+    expect(offers({ showRemoveFromPerson: true, isInSearchMode: true })).toBe(
+        false,
+    );
 });

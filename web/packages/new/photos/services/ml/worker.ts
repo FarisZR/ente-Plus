@@ -140,6 +140,16 @@ export class MLWorker {
         return _clipMatches(searchPhrase, this.electron!);
     }
 
+    // For photos which the trusted worker recognized.
+
+    async downloadSceneTextModel() {
+        return this.electron!.downloadSceneTextModel();
+    }
+
+    async sceneTextEmbedding(text: string) {
+        return this.electron!.computeSceneTextEmbeddingIfAvailable(text);
+    }
+
     private async tick() {
         log.debug(() => [
             "ml/tick",

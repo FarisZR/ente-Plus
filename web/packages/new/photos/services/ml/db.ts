@@ -202,6 +202,11 @@ export const savedIndexCounts = async () => {
     return { indexableCount, indexedCount, failedCount };
 };
 
+export const savedIndexedFileIDs = async () => {
+    const db = await mlDB();
+    return db.getAllKeysFromIndex("file-status", "status", "indexed");
+};
+
 export const readNextIndexableFileIDs = async (count: number) => {
     const db = await mlDB();
     const tx = db.transaction("file-status", "readonly");

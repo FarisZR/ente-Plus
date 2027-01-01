@@ -329,6 +329,9 @@ class ImmichPeople {
   /// Workers before 1.3.74-plus.4 only say which photos a person is in.
   bool hasFaces = false;
 
+  /// When the worker last published something, in microseconds.
+  int updatedAt = 0;
+
   /// Photos the worker looked at without finding anyone.
   final _empty = <int>{};
 
@@ -359,6 +362,7 @@ class ImmichPeople {
     final splits = <(String, String, List<dynamic>)>[];
     final loose = <ImmichFace>[];
     final empty = <int>{};
+    var updatedAt = 0;
     final ordered =
         rows
             .where(
@@ -377,6 +381,7 @@ class ImmichPeople {
         continue;
       }
       if (data is! Map<String, dynamic> || !supports(data)) continue;
+      if (data["kind"] != "edit") updatedAt = row.updatedAt;
       if (data["kind"] == "faces") {
         loose.addAll((data["faces"] as List).map(ImmichFace.parse).nonNulls);
         if (data["noFaces"] case final List<dynamic> files) {
@@ -416,7 +421,8 @@ class ImmichPeople {
     _applySuggestions(snapshots, edits, manualEndpoints, roots);
     final result = ImmichPeople._()
       ..roots.addAll(roots)
-      .._empty.addAll(empty);
+      .._empty.addAll(empty)
+      ..updatedAt = updatedAt;
     result.hasFaces = snapshots.values.any((snapshot) => snapshot.hasFaces);
     for (final MapEntry(key: id, value: edit) in edits.entries) {
       result.excluded[id] = edit.excluded;

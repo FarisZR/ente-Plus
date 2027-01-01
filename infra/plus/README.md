@@ -29,7 +29,7 @@ infra/plus/load-images worker
 infra/plus/load-images web
 ```
 
-This creates local tags such as `ente-plus/web:1.3.74-plus.3` and `ente-plus/worker:1.3.74-plus.3`. The loader starts no services. Use your normal Ente configuration. The web image expects `ENTE_API_ORIGIN` to point to Museum. The [worker guide](../immich/README.md) explains the separate trusted stack. Never send private credentials to a release builder.
+This creates local tags such as `ente-plus/web:1.3.74-plus.4` and `ente-plus/worker:1.3.74-plus.4`. The loader starts no services. Use your normal Ente configuration. The web image expects `ENTE_API_ORIGIN` to point to Museum. The [worker guide](../immich/README.md) explains the separate trusted stack. Never send private credentials to a release builder.
 
 ## Build from a clean checkout
 
@@ -42,7 +42,8 @@ infra/plus/create-signing-keys
 infra/plus/build-android
 infra/plus/build-desktop
 infra/plus/build-flatpak
-docker build -f web/Dockerfile -t ente-plus/web:local .
+docker build -f web/Dockerfile -t ente-plus/web:base .
+docker build -t ente-plus/web:local infra/plus/web
 docker build -f infra/immich/Dockerfile -t ente-plus/worker:local .
 infra/plus/package-images
 infra/plus/package-setup
@@ -66,14 +67,39 @@ From the repository root, run these checks with the corresponding development en
 (cd mobile/apps/photos && flutter test --no-pub \
   test/services/people_entity_store_test.dart \
   test/models/immich_people_test.dart test/services/immich_people_service_test.dart \
-  test/ui/viewer/people/immich_people_test.dart test/services/immich_indexing_test.dart \
+  test/services/worker_people_test.dart test/rust/worker_scenes_test.dart \
+  test/services/immich_indexing_test.dart \
   test/module/download/thumbnail_queue_test.dart test/services/album_photo_sort_test.dart \
   test/ui/viewer/gallery/gallery_thumbnail_demand_test.dart)
+(cd web/apps/photos && npx vitest run immich scene-words people-entry gallery-sections)
 ```
+
+## Updating the Ente base
+
+Almost everything specific to Plus is in files of its own, which an update never touches. Ente's files only contain short calls into them.
+
+| Part | Plus files | Where Ente calls them |
+| --- | --- | --- |
+| Web and desktop | `web/packages/new/photos/services/immich/` | `services/ml/index.ts`, `services/pull.ts`, `use-gallery-library.ts` |
+| Android | `immich_people*.dart`, `worker_*.dart`, `people_entity_store.dart` | `db/ml/db.dart`, `person_service.dart`, `ml_util.dart`, `semantic_search_service.dart` |
+| Engine | `rust/crates/photos/src/{immich,scenes}/` | `people.rs`, `memories/store.rs`, `rewind/`, `discover/` |
+| Worker and releases | `infra/immich/`, `infra/plus/` | `rust/apps/cli` |
+
+Ente changes quickly, so update often. We estimated the effort by moving the same changes to earlier revisions of Ente. A week apart, 3 files needed a decision, two weeks apart about 20 and a month apart more than 40. Most were in the Android app.
+
+```sh
+git remote add upstream https://github.com/ente/ente  # once
+git config rerere.enabled true                        # remembers how you resolved a conflict
+git fetch upstream main
+git merge-tree --write-tree --name-only HEAD upstream/main  # lists conflicts, changes nothing
+git merge upstream/main
+```
+
+When you resolve a conflict, take Ente's version and add the call again. The tests above check most of them. Read new code in Ente that uses people, faces or scenes, because it may need a call as well.
 
 ## Maintaining the update channels
 
-1. Merge the upstream Ente revision you want to test into a local branch. Review migrations, update [release.env](release.env) and bump the Android build code above the previous release. Refresh the versioned download and image names in the guides. Run the tests, including the [gallery benchmark](GALLERY.md), and check sign-in on an isolated Museum.
+1. [Update the Ente base](#updating-the-ente-base) in a local branch. Review migrations, update [release.env](release.env) and bump the Android build code above the previous release. Refresh the versioned download and image names in the guides. Run the tests, including the [gallery benchmark](GALLERY.md), and check sign-in on an isolated Museum.
 2. Build the new Flatpak with `PLUS_FLATPAK_REPO` pointing to the existing signed OSTree `repo/` directory on a separate checkout of the `flatpak` branch. For the first release, the default is `dist/plus/repo`. Publish the repository metadata, refs, objects and summaries together on that branch. Keep existing objects available and exclude scratch directories, locks and signing material.
 3. Attach only the signed APK, Flatpak bundle, `Ente-Plus.flatpakref`, Docker archives, setup archive, `SHA256SUMS`, `SHA256SUMS.asc` and the public `release-key.asc` to the corresponding GitHub release. The APK is the only Android package, so [Obtainium](https://wiki.obtainium.imranr.dev/deep_links/) can track the GitHub repository. The Flatpak reference includes the public key for the stable branch. The system package manager handles updates.
 4. Test a new installation and an update from the last version. Confirm the application ID, package signature, trusted endpoint selector and version before publishing. Repository workflows inherited from upstream are unnecessary for this process.
