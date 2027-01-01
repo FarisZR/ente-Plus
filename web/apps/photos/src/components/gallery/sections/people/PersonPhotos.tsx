@@ -314,7 +314,7 @@ const PersonFilterButton = ({
             showName={showName}
             aria-label={name}
             aria-pressed={selected}
-            title={name}
+            title={person.name}
             onClick={onClick}
         >
             <FaceStrip
@@ -322,7 +322,7 @@ const PersonFilterButton = ({
                 size={showName ? 52 : 32}
                 deferLoading={showName}
             />
-            {showName && (
+            {showName && person.name && (
                 <Typography
                     component="span"
                     noWrap
@@ -336,7 +336,7 @@ const PersonFilterButton = ({
                         textAlign: "center",
                     }}
                 >
-                    {name.trim().split(/\s+/, 1)[0]}
+                    {person.name.trim().split(/\s+/, 1)[0]}
                 </Typography>
             )}
         </FaceButton>

@@ -285,6 +285,25 @@ void main() {
     );
   });
 
+  test("a bulk edit saves every change in its group", () async {
+    museum.put("worker", 1, _profile);
+    final edits = [
+      for (var id = 1; id <= 20; id++) ImmichEdit.exclude(_source, id, true),
+    ];
+    var changes = 0;
+    await store.append(
+      42,
+      edits,
+      checkSession: () {},
+      onChange: () => changes++,
+    );
+    expect(changes, 20);
+    expect(museum.edits.map((e) => (e as Map)["fileID"]).toSet(), {
+      for (var id = 1; id <= 20; id++) id,
+    });
+    expect(await store.read(42), hasLength(20));
+  });
+
   test("a missing key never generates one or advances a page", () async {
     museum.missingKey = true;
     await sync();

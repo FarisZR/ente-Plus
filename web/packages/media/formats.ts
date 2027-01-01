@@ -20,6 +20,19 @@ const needsJPEGConversionExtensions = [
     "tiff",
 ];
 
+// Keep in step with `_rawImageExtensions` in the mobile app.
+const rawImageExtensions = [
+    ...["arw", "sr2", "srf", "cr2", "cr3", "crw", "nef", "nrw", "dng", "orf"],
+    ...["raf", "rw2", "pef", "srw", "3fr", "fff", "rwl", "x3f", "iiq", "kdc"],
+    ...["dcr", "mrw", "erf", "mef", "raw"],
+];
+
+export const isRawImageName = (fileName: string) =>
+    /.\.[^.]+$/.test(fileName) &&
+    rawImageExtensions.includes(
+        fileName.slice(fileName.lastIndexOf(".") + 1).toLowerCase(),
+    );
+
 export const needsJPEGConversion = (extension: string) =>
     needsJPEGConversionExtensions.includes(extension.toLowerCase());
 

@@ -1,22 +1,27 @@
+import "dart:async";
 import "dart:convert";
 
 import "package:ente_components/ente_components.dart";
 import "package:ente_strings/ente_strings.dart";
 import "package:flutter_test/flutter_test.dart";
+import "package:logging/logging.dart";
 import "package:material_ui/material_ui.dart";
 import "package:photos/ente_theme_data.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/models/immich_people.dart";
+import "package:photos/models/ml/face/person.dart";
 import "package:photos/models/search/hierarchical/immich_face_filter.dart";
 import "package:photos/models/search/hierarchical/only_them_filter.dart";
 import "package:photos/services/immich_people_service.dart";
 import "package:photos/settings/local_settings.dart";
 import "package:photos/ui/settings/ml/immich_indexing_setting.dart";
+import "package:photos/ui/viewer/actions/select_all_status_icon.dart";
 import "package:photos/ui/viewer/hierarchical_search/chip_widgets/hierarchical_filter_chip.dart";
 import "package:photos/ui/viewer/people/immich/immich_people_page.dart";
 import "package:photos/ui/viewer/people/immich/immich_person_page.dart";
 import "package:photos/ui/viewer/people/immich/immich_photo_people.dart";
 import "package:photos/ui/viewer/people/immich/immich_widgets.dart";
+import "package:photos/ui/viewer/people/person_gallery_suggestion.dart";
 import "package:photos/ui/viewer/search/result/search_result_widget.dart";
 import "package:photos/ui/viewer/search/result/search_thumbnail_widget.dart";
 import "package:shared_preferences/shared_preferences.dart";
@@ -111,7 +116,7 @@ Widget _host(Widget child, {bool dark = false}) => MaterialApp(
 
 void main() {
   testWidgets(
-    "native recognition is opt-in to pause, with the tradeoff visible before tapping",
+    "native recognition pauses by default, with the tradeoff visible",
     (tester) async {
       final service = _Service()..worker = false;
       addTearDown(service.dispose);
@@ -145,8 +150,8 @@ void main() {
         find.textContaining("New scene results stay on this device"),
         findsOneWidget,
       );
-      expect(settings.pauseNativeFaces, isFalse);
-      for (final expected in [true, false]) {
+      expect(settings.pauseNativeFaces, isTrue);
+      for (final expected in [false, true]) {
         await tester.tap(find.byType(ToggleSwitchComponent));
         await tester.pumpAndSettle();
         expect(settings.pauseNativeFaces, expected);
@@ -262,7 +267,6 @@ void main() {
     expect(find.text("Alex"), findsOneWidget);
     expect(find.text("Taylor"), findsOneWidget);
     expect(find.text("Hidden name"), findsNothing);
-    expect(find.text("Unnamed"), findsNothing);
   });
 
   testWidgets(
@@ -276,13 +280,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text("Named people"), findsOneWidget);
       expect(find.text("Unnamed people"), findsOneWidget);
-      expect(find.text("Unnamed"), findsOneWidget);
+      // No placeholder name, only a label for screen readers.
+      expect(find.byType(ImmichAvatar), findsNWidgets(3));
+      expect(find.textContaining("Unnamed"), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp("Unnamed person")), findsOneWidget);
       expect(find.text("Hidden name"), findsNothing);
       await tester.enterText(find.byType(EditableText), "aLe");
       await tester.pumpAndSettle();
       expect(find.text("Alex"), findsOneWidget);
       expect(find.text("Taylor"), findsNothing);
-      expect(find.text("Unnamed"), findsNothing);
+      expect(find.byType(ImmichAvatar), findsOneWidget);
       expect(service.refreshes, 0);
       await tester.tap(find.byIcon(Icons.refresh_rounded));
       await tester.pumpAndSettle();
@@ -358,5 +365,109 @@ void main() {
       service.saved.single,
       ImmichEdit.hide(service.hidden.sourceId, false).toJson(),
     );
+  });
+
+  testWidgets("unnamed people can be selected and hidden together", (
+    tester,
+  ) async {
+    final service = _Service();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_host(ImmichPeoplePage(service: service)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Select all").last);
+    await tester.pumpAndSettle();
+    expect(find.text("1 selected"), findsWidgets);
+    expect(find.byTooltip("Merge"), findsNothing);
+    await tester.tap(find.byTooltip("Hide"));
+    await tester.pumpAndSettle();
+    expect(find.text("Hide 1 person?"), findsOneWidget);
+    expect(service.saved, isEmpty);
+    await tester.tap(find.text("Hide"));
+    await tester.pumpAndSettle();
+    final unnamed = service.directory.people.visible.last;
+    expect(service.saved, [ImmichEdit.hide(unnamed.sourceId, true).toJson()]);
+    expect(find.byType(SelectAllStatusIcon), findsNothing);
+  });
+
+  testWidgets("several people merge into the chosen one", (tester) async {
+    final service = _Service();
+    addTearDown(service.dispose);
+    final people = service.directory.people.visible;
+    await tester.pumpWidget(_host(ImmichPeoplePage(service: service)));
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text("Alex"));
+    await tester.pumpAndSettle();
+    expect(find.text("1 selected"), findsWidgets);
+    await tester.tap(find.text("Taylor"));
+    await tester.tap(find.byType(ImmichAvatar).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip("Merge"));
+    await tester.pumpAndSettle();
+    expect(find.text("Merge 3 people?"), findsOneWidget);
+    await tester.tap(find.text("Taylor").last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text("Merge"));
+    await tester.pumpAndSettle();
+    expect(service.saved, [
+      for (final person in [people[0], people[2]])
+        ImmichEdit.merge(person.sourceId, people[1].sourceId).toJson(),
+    ]);
+  });
+
+  testWidgets("back leaves selection before the page", (tester) async {
+    final service = _Service();
+    addTearDown(service.dispose);
+    await tester.pumpWidget(_host(const SizedBox()));
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    unawaited(
+      navigator.push(
+        MaterialPageRoute<void>(
+          builder: (_) => ImmichPeoplePage(service: service),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.longPress(find.text("Alex"));
+    await tester.pumpAndSettle();
+    await navigator.maybePop();
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectAllStatusIcon), findsNothing);
+    expect(find.byType(ImmichPeoplePage), findsOneWidget);
+    await navigator.maybePop();
+    await tester.pumpAndSettle();
+    expect(find.byType(ImmichPeoplePage), findsNothing);
+    expect(service.saved, isEmpty);
+  });
+
+  testWidgets("native matches are only suggested without a worker index", (
+    tester,
+  ) async {
+    final native = PersonEntity("native", PersonData(name: "Alex"));
+    final logs = <String>[];
+    final subscription = Logger(
+      "PersonGallerySuggestion",
+    ).onRecord.listen((record) => logs.add(record.message));
+    addTearDown(subscription.cancel);
+    for (final worker in [true, false]) {
+      for (final person in [native, null]) {
+        logs.clear();
+        final service = _Service()..worker = worker;
+        addTearDown(service.dispose);
+        await tester.pumpWidget(
+          _host(
+            PersonGallerySuggestion(
+              key: UniqueKey(),
+              person: person,
+              people: service,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        // The native database is not set up here, so a lookup logs an error.
+        expect(logs, [
+          worker ? "No suggestions found" : "Error loading suggestion",
+        ]);
+      }
+    }
   });
 }

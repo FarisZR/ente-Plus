@@ -475,7 +475,7 @@ class LocalSettings {
     return value;
   }
 
-  bool get pauseNativeFaces => _prefs.getBool(_kPauseNativeFaces) ?? false;
+  bool get pauseNativeFaces => _prefs.getBool(_kPauseNativeFaces) ?? true;
 
   Future<void> setPauseNativeFaces(bool value) async {
     await _prefs.setBool(_kPauseNativeFaces, value);

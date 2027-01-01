@@ -66,12 +66,13 @@ class _ImmichPhotoPeopleState extends State<ImmichPhotoPeople> {
   Widget _tile(ImmichPerson person) {
     final strings = context.strings;
     final directory = widget.directory;
-    final label = person.name.isEmpty
-        ? strings.immichUnnamedPerson
-        : person.name;
     return Semantics(
       button: true,
-      label: _editing ? strings.removeFromPersonQuestion : null,
+      label: _editing
+          ? strings.removeFromPersonQuestion
+          : person.name.isEmpty
+          ? strings.immichUnnamedPerson
+          : null,
       child: GestureDetector(
         onTap: () async {
           if (!_editing) {
@@ -111,13 +112,15 @@ class _ImmichPhotoPeopleState extends State<ImmichPhotoPeople> {
                     ),
                 ],
               ),
-              const SizedBox(height: Spacing.xs),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyles.mini,
-              ),
+              if (person.name.isNotEmpty) ...[
+                const SizedBox(height: Spacing.xs),
+                Text(
+                  person.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyles.mini,
+                ),
+              ],
             ],
           ),
         ),

@@ -1,5 +1,6 @@
 mod client;
 mod preview;
+mod raw;
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -111,7 +112,17 @@ struct Library {
     directory: PathBuf,
     namespace: Uuid,
     dirty: PathBuf,
-    skipped: PathBuf,
+    decoded: PathBuf,
+}
+
+/// What the current decoder has already handled. Earlier releases skipped RAW
+/// files or used their tiny icon, and kept only a list of skipped files under
+/// another name. Starting fresh gives both another try, without removing the
+/// existing previews or the people found in them.
+#[derive(Default, Deserialize, Serialize)]
+struct Decoded {
+    skipped: HashSet<i64>,
+    raw: HashSet<i64>,
 }
 
 fn save(path: &Path, contents: &[u8]) -> Result<()> {
@@ -170,7 +181,7 @@ impl Library {
             directory,
             namespace: binding.namespace,
             dirty: root.join(".scan-pending"),
-            skipped: root.join(".skipped.json"),
+            decoded: root.join(".decoded.json"),
         })
     }
 
@@ -206,7 +217,7 @@ impl Library {
 struct PreviewPlan {
     stale: HashSet<i64>,
     skipped: HashSet<i64>,
-    newest: BTreeMap<(i64, i64), files::File>,
+    newest: BTreeMap<(i64, i64), (files::File, Option<String>)>,
     remaining: usize,
 }
 
@@ -214,7 +225,7 @@ async fn plan_previews(
     session: &Session,
     replica: &mut Replica<'_>,
     local: &HashSet<i64>,
-    skipped: HashSet<i64>,
+    decoded: &Decoded,
     batch_size: usize,
 ) -> Result<PreviewPlan> {
     let albums = replica.collections(None, None, |rows| {
@@ -248,10 +259,11 @@ async fn plan_previews(
             {
                 continue;
             }
-            if plan.stale.remove(&file.id) {
+            let outdated = raw::is_raw(&file.name) && !decoded.raw.contains(&file.id);
+            if plan.stale.remove(&file.id) && !outdated {
                 continue;
             }
-            if skipped.contains(&file.id) {
+            if decoded.skipped.contains(&file.id) {
                 plan.skipped.insert(file.id);
                 continue;
             }
@@ -270,7 +282,7 @@ async fn plan_previews(
                 }
                 plan.newest.pop_first();
             }
-            plan.newest.insert(key, file);
+            plan.newest.insert(key, (file, row.thumbnail_header));
         }
         Ok(plan)
     })
@@ -330,17 +342,21 @@ pub async fn run(
     let library = Library::open(&args.library, origin, session.user_id, client.library_id)?;
     let catalog = load_catalog(session, &args.library, library.namespace).await?;
     let mut local = library.local_ids()?;
-    let skipped: HashSet<i64> = if !args.retry_skipped && library.skipped.try_exists()? {
-        serde_json::from_reader(File::open(&library.skipped)?)?
+    let mut decoded: Decoded = if library.decoded.try_exists()? {
+        serde_json::from_reader(File::open(&library.decoded)?)?
     } else {
-        HashSet::new()
+        Decoded::default()
     };
+    if args.retry_skipped {
+        decoded.skipped.clear();
+    }
     let PreviewPlan {
         stale,
-        mut skipped,
+        skipped,
         newest,
         remaining,
-    } = plan_previews(session, replica, &local, skipped, args.batch_size as usize).await?;
+    } = plan_previews(session, replica, &local, &decoded, args.batch_size as usize).await?;
+    decoded.skipped = skipped;
     let mut report = Report {
         remaining,
         ..Default::default()
@@ -355,17 +371,25 @@ pub async fn run(
     }
     let previous = local.len();
     let mut tasks = stream::iter(newest.into_values().rev())
-        .map(|file| async move { (file.id, preview::download(session, &file).await) })
+        .map(|(file, thumbnail)| async move {
+            let result = preview::download(session, &file, thumbnail.as_deref()).await;
+            (file.id, raw::is_raw(&file.name), result)
+        })
         .buffer_unordered(usize::from(args.jobs));
-    while let Some((id, result)) = tasks.next().await {
+    while let Some((id, raw, result)) = tasks.next().await {
+        if raw && result.is_ok() {
+            decoded.raw.insert(id);
+        }
         match result {
             Ok(Some(bytes)) => {
                 save(&library.directory.join(format!("{id}.jpg")), &bytes)?;
                 local.insert(id);
                 report.added += 1;
             }
+            // Keep an earlier, smaller preview if there is one.
+            Ok(None) if local.contains(&id) => {}
             Ok(None) => {
-                skipped.insert(id);
+                decoded.skipped.insert(id);
                 eprintln!("skipped unsupported or oversized photo {id}");
             }
             Err(_) => {
@@ -375,8 +399,8 @@ pub async fn run(
         }
     }
     report.previews = local.len();
-    report.skipped = skipped.len();
-    save(&library.skipped, &serde_json::to_vec(&skipped)?)?;
+    report.skipped = decoded.skipped.len();
+    save(&library.decoded, &serde_json::to_vec(&decoded)?)?;
     ensure!(
         ml_consent::granted(session).await?,
         "machine learning was disabled during sync"

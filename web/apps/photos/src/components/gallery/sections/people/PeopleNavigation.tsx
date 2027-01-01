@@ -232,7 +232,7 @@ const PersonCard: React.FC<PersonCardProps> = ({
     <BarCard
         aria-label={person.name || t("unnamed_person")}
         aria-current={activePerson?.id === person.id ? "true" : undefined}
-        title={person.name || t("unnamed_person")}
+        title={person.name}
         onClick={() => onSelectPerson(person.id)}
     >
         <Box
@@ -246,7 +246,7 @@ const PersonCard: React.FC<PersonCardProps> = ({
                 avatarURL={person.avatarURL}
             />
         </Box>
-        <CardText>{person.name || t("unnamed_person")}</CardText>
+        <CardText>{person.name}</CardText>
         {person.isPinned && (
             <CollectionBarCardIcon_ aria-hidden>
                 <HugeiconsIcon icon={PinIcon} size={14} />

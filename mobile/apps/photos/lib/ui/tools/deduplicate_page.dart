@@ -425,6 +425,7 @@ class _DeduplicatePageState extends State<DeduplicatePage> {
                   serverLoadDeferDuration:
                       galleryThumbnailServerLoadDeferDuration,
                   shouldShowLivePhotoOverlay: true,
+                  shouldShowRawLabel: true,
                   key: Key("deduplicate_" + file.tag),
                 ),
               ),

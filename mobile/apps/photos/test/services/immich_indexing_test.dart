@@ -125,17 +125,19 @@ void main() {
         for (var i = 0; i < 5; i++)
           row("invalid-$i", '{"kind":"person","v":1}'),
       ]);
-      expect(settings.pauseNativeFaces, isFalse);
-      await settings.setPauseNativeFaces(true);
+      expect(settings.pauseNativeFaces, isTrue);
       expect(await active(), isFalse);
       await files.upsertEntities([row("worker", data)]);
       expect(prefs.getInt(cursor), 1);
       expect(await active(), isTrue);
       expect(await active(MLMode.localGallery), isFalse);
+      await settings.setPauseNativeFaces(false);
+      expect(await active(), isFalse);
       expect(
         LocalSettings(await SharedPreferences.getInstance()).pauseNativeFaces,
-        isTrue,
+        isFalse,
       );
+      await settings.setPauseNativeFaces(true);
       owner = 11;
       expect(await active(), isFalse);
       owner = null;

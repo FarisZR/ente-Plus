@@ -133,6 +133,8 @@ pub struct Entry {
     pub owner_id: i64,
     pub name: Option<String>,
     pub file: Result<File>,
+    #[cfg_attr(not(feature = "immich"), expect(dead_code))]
+    pub thumbnail_header: Option<String>,
     pub album_ids: Vec<i64>,
 }
 
@@ -419,6 +421,10 @@ impl<'a> Replica<'a> {
                     owner_id: record.remote.owner_id,
                     name: row.get(2)?,
                     file: record.file(self.user_id),
+                    thumbnail_header: record
+                        .remote
+                        .thumbnail_decryption_header()
+                        .map(str::to_owned),
                     album_ids: read_json(row, 1)?,
                 })
             })?;

@@ -3206,10 +3206,35 @@
   "pendingSyncsWarningBody": "Some of your codes have not been backed up.\n\nPlease ensure that you have a backup for these codes before you logout.",
   "people": "People",
   "immichUnnamedPerson": "Unnamed person",
-  "immichUnnamedTile": "Unnamed",
   "immichUnnamedPeople": "Unnamed people",
   "immichNamedPeople": "Named people",
   "immichHiddenPeople": "Hidden people",
+  "immichHidePeople": "{count, plural, one{Hide {count} person?} other{Hide {count} people?}}",
+  "@immichHidePeople": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "immichHidePeopleDescription": "They won’t appear in People. You can bring them back from Hidden people.",
+  "immichUnhidePeople": "{count, plural, one{Unhide {count} person?} other{Unhide {count} people?}}",
+  "@immichUnhidePeople": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "immichMergePeople": "Merge {count} people?",
+  "@immichMergePeople": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "immichMergePeopleDescription": "Tap the person to keep. All photos move under that name and portrait. You can undo this with Separate groups.",
   "immichRemovedMatches": "Removed matches",
   "immichRestoreMatch": "Restore this match?",
   "immichUnmerge": "Separate groups",

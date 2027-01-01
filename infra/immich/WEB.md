@@ -6,7 +6,7 @@ After the first profiles sync, open **People** and look for **Enhanced face reco
 
 ## Finding and correcting people
 
-- Open **People** to browse the groups. Named people appear first. Every unnamed group has its own portrait and photo count. You can sort by count or name.
+- Open **People** to browse the groups. Named people appear first. People without a name show only a portrait and photo count. You can sort by count or name.
 - Open a profile to browse its photos. Pick additional people to see photos they share. **Only them** checks the profiles available in the index. Faces the worker has not grouped can still appear in the photo.
 - Click a profile name or use its menu to add, change, or clear a name. Named people appear in global search. A photo's Info panel also links to its matching profiles.
 - To combine two profiles, open one, choose **Merge people**, then choose the other profile to keep. To combine several, Ctrl-click or Cmd-click the profiles in the overview and choose **Merge people**. On a touch screen, long-press a profile to start selecting. The profile you keep supplies the name and portrait.

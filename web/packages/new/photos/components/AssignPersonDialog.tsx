@@ -114,6 +114,7 @@ export const AssignPersonDialog: React.FC<AssignPersonDialogProps> = ({
                         <CollectionDialogTileButton
                             key={person.id}
                             title={person.name}
+                            aria-label={person.name ?? t("unnamed_person")}
                             onClick={() => onSelectPerson(person.id)}
                         >
                             <ItemCard
@@ -123,7 +124,7 @@ export const AssignPersonDialog: React.FC<AssignPersonDialogProps> = ({
                                 avatarURL={person.avatarURL}
                             />
                             <Typography component="span" noWrap sx={nameSx}>
-                                {person.name ?? t("unnamed_person")}
+                                {person.name}
                             </Typography>
                         </CollectionDialogTileButton>
                     ))}

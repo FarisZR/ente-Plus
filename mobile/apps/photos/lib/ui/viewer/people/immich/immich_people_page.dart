@@ -8,6 +8,7 @@ import "package:photos/models/immich_people.dart";
 import "package:photos/models/search/search_types.dart";
 import "package:photos/services/immich_people_service.dart";
 import "package:photos/ui/notification/toast.dart";
+import "package:photos/ui/viewer/actions/select_all_status_icon.dart";
 import "package:photos/ui/viewer/people/immich/immich_person_page.dart";
 import "package:photos/ui/viewer/people/immich/immich_widgets.dart";
 import "package:photos/ui/viewer/search/result/people_section_all_page.dart";
@@ -97,6 +98,7 @@ class ImmichPeoplePage extends StatefulWidget {
 
 class _ImmichPeoplePageState extends State<ImmichPeoplePage> {
   final _search = TextEditingController();
+  final _selected = <String>{};
 
   @override
   void dispose() {
@@ -150,12 +152,39 @@ class _ImmichPeoplePageState extends State<ImmichPeoplePage> {
       _View.separate => strings.immichUnmerge,
     };
 
-    return Scaffold(
+    // A refresh can remove or merge a selected profile.
+    final selected = profiles
+        .where((p) => _selected.contains(p.sourceId))
+        .toList();
+    final selecting = selected.isNotEmpty;
+
+    final page = Scaffold(
       backgroundColor: context.componentColors.backgroundBase,
       body: AppBarComponent(
-        title: label(view),
+        title: selecting
+            ? strings.selectedCount(count: selected.length)
+            : label(view),
+        onBack: selecting ? _clearSelection : null,
         actions: [
-          if (view == _View.people) ...[
+          if (selecting) ...[
+            if (view == _View.people && selected.length > 1)
+              IconButtonComponent(
+                icon: const Icon(Icons.merge_rounded),
+                tooltip: strings.merge,
+                shouldSurfaceExecutionStates: false,
+                onTap: () => _merge(directory, selected),
+              ),
+            IconButtonComponent(
+              icon: Icon(
+                view == _View.people
+                    ? Icons.visibility_off_outlined
+                    : Icons.visibility_outlined,
+              ),
+              tooltip: view == _View.people ? strings.hide : strings.unhide,
+              shouldSurfaceExecutionStates: false,
+              onTap: () => _setHidden(directory, selected),
+            ),
+          ] else if (view == _View.people) ...[
             IconButtonComponent(
               icon: const Icon(Icons.refresh_rounded),
               tooltip: strings.immichRefreshPeople,
@@ -220,6 +249,85 @@ class _ImmichPeoplePageState extends State<ImmichPeoplePage> {
         ],
       ),
     );
+    return PopScope(
+      canPop: !selecting,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _clearSelection();
+      },
+      child: page,
+    );
+  }
+
+  bool get _selectable =>
+      widget._view == _View.people || widget._view == _View.hidden;
+
+  void _clearSelection() => setState(_selected.clear);
+
+  void _toggle(ImmichPerson person) => setState(() {
+    if (!_selected.remove(person.sourceId)) _selected.add(person.sourceId);
+  });
+
+  Future<void> _setHidden(
+    ImmichDirectory directory,
+    List<ImmichPerson> people,
+  ) async {
+    final strings = context.strings;
+    final hide = widget._view == _View.people;
+    final saved = await confirmImmichEdit(
+      context,
+      directory.ownerID,
+      service: _service,
+      title: hide
+          ? strings.immichHidePeople(count: people.length)
+          : strings.immichUnhidePeople(count: people.length),
+      message: hide ? strings.immichHidePeopleDescription : null,
+      action: hide ? strings.hide : strings.unhide,
+      edits: () => people.map((p) => ImmichEdit.hide(p.sourceId, hide)),
+    );
+    if (saved && mounted) _clearSelection();
+  }
+
+  Future<void> _merge(
+    ImmichDirectory directory,
+    List<ImmichPerson> people,
+  ) async {
+    // Named profiles come first, then the ones with the most photos.
+    var target = people.first;
+    final saved = await confirmImmichEdit(
+      context,
+      directory.ownerID,
+      service: _service,
+      title: context.strings.immichMergePeople(count: people.length),
+      message: context.strings.immichMergePeopleDescription,
+      action: context.strings.merge,
+      content: StatefulBuilder(
+        builder: (context, setState) => SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final person in people)
+                Padding(
+                  padding: const EdgeInsets.only(right: Spacing.md),
+                  child: _PersonTile(
+                    directory: directory,
+                    person: person,
+                    size: 80,
+                    selected: person == target,
+                    onTap: () => setState(() => target = person),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      edits: () => [
+        for (final person in people)
+          if (person != target)
+            ImmichEdit.merge(person.sourceId, target.sourceId),
+      ],
+    );
+    if (saved && mounted) _clearSelection();
   }
 
   List<Widget> _section(
@@ -235,11 +343,18 @@ class _ImmichPeoplePageState extends State<ImmichPeoplePage> {
           Spacing.lg,
           Spacing.md,
         ),
-        child: Text(
-          title,
-          style: TextStyles.h2.copyWith(
-            color: context.componentColors.textBase,
-          ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: TextStyles.h2.copyWith(
+                  color: context.componentColors.textBase,
+                ),
+              ),
+            ),
+            if (_selectable) _selectAll(profiles),
+          ],
         ),
       ),
     ),
@@ -267,7 +382,11 @@ class _ImmichPeoplePageState extends State<ImmichPeoplePage> {
                 person: person,
                 size: size,
                 showRemoved: widget._view == _View.removed,
-                onTap: () => _select(directory, person),
+                selected: _selected.contains(person.sourceId),
+                onTap: () => _selected.isEmpty
+                    ? _select(directory, person)
+                    : _toggle(person),
+                onLongPress: _selectable ? () => _toggle(person) : null,
               );
             },
           );
@@ -275,6 +394,19 @@ class _ImmichPeoplePageState extends State<ImmichPeoplePage> {
       ),
     ),
   ];
+
+  Widget _selectAll(List<ImmichPerson> profiles) {
+    final ids = profiles.map((p) => p.sourceId).toSet();
+    final all = _selected.containsAll(ids);
+    return TextButton(
+      onPressed: () => setState(
+        () => all ? _selected.removeAll(ids) : _selected.addAll(ids),
+      ),
+      child: Text(
+        all ? context.strings.clearSelection : context.strings.selectAll,
+      ),
+    );
+  }
 
   Future<void> _select(ImmichDirectory directory, ImmichPerson person) async {
     switch (widget._view) {
@@ -309,53 +441,68 @@ class _PersonTile extends StatelessWidget {
     required this.person,
     required this.size,
     required this.onTap,
+    this.onLongPress,
     this.showRemoved = false,
+    this.selected = false,
   });
 
   final ImmichDirectory directory;
   final ImmichPerson person;
   final double size;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final bool showRemoved;
+  final bool selected;
 
   @override
   Widget build(BuildContext context) {
     final colors = context.componentColors;
-    final name = person.name.isEmpty
-        ? context.strings.immichUnnamedTile
-        : person.name;
     final ids = showRemoved || person.fileIDs.isEmpty
         ? person.excluded
         : person.fileIDs;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: SizedBox(
-        width: size,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ImmichAvatar(person, directory.files[ids.firstOrNull], size),
-            const SizedBox(height: Spacing.sm),
-            Text(
-              name,
-              semanticsLabel: person.name.isEmpty
-                  ? context.strings.immichUnnamedPerson
-                  : null,
-              style: TextStyles.body.copyWith(color: colors.textBase),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              context.strings.memoryCount(
-                count: ids.length,
-                formattedCount: ids.length.toString(),
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: person.name.isEmpty ? context.strings.immichUnnamedPerson : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        onLongPress: onLongPress,
+        child: SizedBox(
+          width: size,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Stack(
+                children: [
+                  ImmichAvatar(person, directory.files[ids.firstOrNull], size),
+                  if (selected)
+                    const Positioned(
+                      right: 4,
+                      top: 4,
+                      child: SelectAllStatusIcon(isSelected: true, size: 20),
+                    ),
+                ],
               ),
-              style: TextStyles.mini.copyWith(color: colors.textLight),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ],
+              const SizedBox(height: Spacing.sm),
+              if (person.name.isNotEmpty)
+                Text(
+                  person.name,
+                  style: TextStyles.body.copyWith(color: colors.textBase),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              Text(
+                context.strings.memoryCount(
+                  count: ids.length,
+                  formattedCount: ids.length.toString(),
+                ),
+                style: TextStyles.mini.copyWith(color: colors.textLight),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ],
+          ),
         ),
       ),
     );

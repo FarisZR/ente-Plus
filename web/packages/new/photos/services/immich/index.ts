@@ -1,3 +1,4 @@
+import { batch } from "ente-utils/array";
 import { PromiseQueue } from "ente-utils/promise";
 import type { PeopleState } from "../ml/people";
 import {
@@ -67,8 +68,17 @@ export class ImmichPeople {
             const key = await peopleKey(signal);
             if (!key) throw new Error("Missing user entity key");
             try {
-                for (const change of changes)
-                    await postPeopleEdit(change, key, signal);
+                // Every change in a bulk edit is for a different profile or
+                // photo, so their order does not matter.
+                for (const group of batch(changes, 8)) {
+                    const results = await Promise.allSettled(
+                        group.map((change) =>
+                            postPeopleEdit(change, key, signal),
+                        ),
+                    );
+                    for (const result of results)
+                        if (result.status == "rejected") throw result.reason;
+                }
             } finally {
                 // A partially successful bulk edit can still be recovered.
                 await this.sync(key);

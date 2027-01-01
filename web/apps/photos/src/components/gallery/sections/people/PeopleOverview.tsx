@@ -602,6 +602,11 @@ const PeopleRow = ({
             {item.people.map((person) => (
                 <PersonButton
                     key={person.id}
+                    aria-label={
+                        person.name
+                            ? undefined
+                            : `${t("unnamed_person")}, ${t("people_photo_count", { count: person.fileIDs.length })}`
+                    }
                     aria-pressed={
                         data.selectedIDs.size
                             ? data.selectedIDs.has(person.id)
@@ -639,24 +644,26 @@ const PeopleRow = ({
                             <SelectedTick aria-hidden />
                         )}
                     </Box>
+                    {person.name && (
+                        <Typography
+                            component="span"
+                            sx={{
+                                fontSize: 14,
+                                fontWeight: 500,
+                                lineHeight: "20px",
+                                width: "100%",
+                                overflow: "hidden",
+                                textOverflow: "ellipsis",
+                                whiteSpace: "nowrap",
+                            }}
+                        >
+                            {person.name}
+                        </Typography>
+                    )}
                     <Typography
                         component="span"
                         sx={{
-                            fontSize: 14,
-                            fontWeight: 500,
-                            lineHeight: "20px",
-                            width: "100%",
-                            overflow: "hidden",
-                            textOverflow: "ellipsis",
-                            whiteSpace: "nowrap",
-                        }}
-                    >
-                        {person.name || t("unnamed_person")}
-                    </Typography>
-                    <Typography
-                        component="span"
-                        sx={{
-                            mt: "-6px",
+                            mt: person.name ? "-6px" : 0,
                             fontSize: 12,
                             fontWeight: 500,
                             lineHeight: "16px",

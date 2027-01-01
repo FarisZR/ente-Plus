@@ -9,6 +9,7 @@ import "package:photos/db/ml/db.dart";
 import "package:photos/events/people_changed_event.dart";
 import "package:photos/models/file/file.dart";
 import "package:photos/models/ml/face/person.dart";
+import "package:photos/services/immich_people_service.dart";
 import "package:photos/services/machine_learning/face_ml/feedback/cluster_feedback.dart";
 import "package:photos/theme/ente_theme.dart";
 import "package:photos/ui/viewer/people/cluster_page.dart";
@@ -24,10 +25,12 @@ final _logger = Logger("PersonGallerySuggestion");
 class PersonGallerySuggestion extends StatefulWidget {
   final PersonEntity? person;
   final VoidCallback? onClose;
+  final ImmichPeopleService? people;
 
   const PersonGallerySuggestion({
     required this.person,
     this.onClose,
+    this.people,
     super.key,
   });
 
@@ -100,7 +103,12 @@ class _PersonGallerySuggestionState extends State<PersonGallerySuggestion>
     final loadID = ++_suggestionLoadID;
     try {
       late final List<ClusterSuggestion> suggestions;
-      if (personPage) {
+      if (await (widget.people ?? ImmichPeopleService.instance)
+          .hasWorkerIndex()) {
+        // Do not ask about native matches once the worker groups people. They
+        // can still be reviewed from the menu of a native profile.
+        suggestions = const [];
+      } else if (personPage) {
         suggestions = await ClusterFeedbackService.instance
             .getSuggestionForPerson(relevantPerson);
       } else {

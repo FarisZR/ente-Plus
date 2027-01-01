@@ -71,11 +71,8 @@ class ImmichPersonPage extends StatelessWidget {
           body: Center(child: Text(context.strings.immichNoPeople)),
         );
       }
-      final name = person.name.isEmpty
-          ? context.strings.immichUnnamedPerson
-          : person.name;
       return SearchResultPage(
-        ImmichSearchResult(directory, person, name),
+        ImmichSearchResult(directory, person, person.name),
         key: ObjectKey(person),
         actionsBuilder: (selection) =>
             _actions(context, directory, person, selection),
@@ -199,19 +196,21 @@ class ImmichPersonPage extends StatelessWidget {
               : ImmichPeoplePage.separate(sourceId),
         );
         if (!context.mounted || target == null) return;
-        final name = target.name.isEmpty
-            ? strings.immichUnnamedPerson
-            : target.name;
+        final name = target.name;
         final saved = await confirmImmichEdit(
           context,
           ownerID,
-          title: merge
-              ? strings.mergeWithPersonTitle(name: name)
-              : strings.immichUnmergeQuestion,
+          title: !merge
+              ? strings.immichUnmergeQuestion
+              : name.isEmpty
+              ? strings.immichMergePeople(count: 2)
+              : strings.mergeWithPersonTitle(name: name),
           action: merge ? strings.merge : strings.immichUnmerge,
-          message: merge
-              ? strings.mergeWithPersonDescription(name: name)
-              : strings.immichUnmergeDescription,
+          message: !merge
+              ? strings.immichUnmergeDescription
+              : name.isEmpty
+              ? null
+              : strings.mergeWithPersonDescription(name: name),
           illustration: Row(
             mainAxisSize: MainAxisSize.min,
             children: [

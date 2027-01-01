@@ -89,6 +89,30 @@ pub async fn download<W: std::io::Write>(
     id: i64,
     key: &Key,
     header: &Header,
+    output: impl FnMut() -> std::io::Result<W>,
+) -> Result<W, Error> {
+    fetch(session, "download", id, key, header, output).await
+}
+
+/// The small preview made by the client that uploaded the file. It has its
+/// own header, see [`RemoteFile::thumbnail_decryption_header`].
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn thumbnail(
+    session: &Session,
+    id: i64,
+    key: &Key,
+    header: &Header,
+) -> Result<Vec<u8>, Error> {
+    fetch(session, "thumbnail", id, key, header, || Ok(Vec::new())).await
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+async fn fetch<W: std::io::Write>(
+    session: &Session,
+    object: &str,
+    id: i64,
+    key: &Key,
+    header: &Header,
     mut output: impl FnMut() -> std::io::Result<W>,
 ) -> Result<W, Error> {
     use ente_core::crypto::stream::DecryptingWriter;
@@ -102,7 +126,7 @@ pub async fn download<W: std::io::Write>(
                 let output = output?;
                 let response = session
                     .api
-                    .get(&format!("/files/download/v3/{id}"))
+                    .get(&format!("/files/{object}/v3/{id}"))
                     .send()
                     .await?;
                 if response.status() == 404 {

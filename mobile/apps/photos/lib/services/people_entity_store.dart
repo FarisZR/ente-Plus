@@ -1,5 +1,6 @@
 import "dart:convert";
 
+import "package:collection/collection.dart";
 import "package:ente_crypto/ente_crypto.dart";
 import "package:flutter/foundation.dart";
 import "package:photos/core/constants.dart";
@@ -84,6 +85,7 @@ class PeopleEntityStore {
   static const _type = EntityType.person;
   static const _pageSize = 500;
   static const _maxLimit = 5000;
+  static const _parallelEdits = 8;
 
   final EntityGateway _gateway;
   final FilesDB _db;
@@ -190,13 +192,15 @@ class PeopleEntityStore {
     required VoidCallback checkSession,
     required VoidCallback onChange,
   }) async {
-    Uint8List? key;
-    for (final edit in edits) {
-      final record = edit.toJson();
+    final records = [for (final edit in edits) edit.toJson()];
+    for (final record in records) {
       if (!ImmichPeople.supports(record) || record["kind"] != "edit") {
         throw ArgumentError("Invalid People edit");
       }
-      key ??= await _existingKey(owner, checkSession);
+    }
+    if (records.isEmpty) return;
+    final key = await _existingKey(owner, checkSession);
+    Future<void> post(Map<String, dynamic> record) async {
       checkSession();
       final text = jsonEncode(record);
       final encrypted = chachaEncryptData({
@@ -230,6 +234,12 @@ class PeopleEntityStore {
         checkSession: checkSession,
       );
       onChange();
+    }
+
+    // Each change in a bulk edit is for another profile or photo, so their
+    // order does not matter. Finish a started group even if one of it fails.
+    for (final group in records.slices(_parallelEdits)) {
+      await Future.wait(group.map(post));
     }
   }
 }

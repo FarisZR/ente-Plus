@@ -6,7 +6,7 @@ An independent fork of [Ente Photos](https://github.com/ente/ente) for self-host
 
 | Platform | Install | Updates |
 | --- | --- | --- |
-| Android 8+ on ARM or x86-64 | [Download the APK](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.2.apk) | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.ente.photos.plus%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FFarisZR%2Fente-Plus%22%2C%22author%22%3A%22FarisZR%22%2C%22name%22%3A%22Ente%20Plus%22%7D) or paste `https://github.com/FarisZR/ente-Plus` into Add app |
+| Android 8+ on ARM or x86-64 | [Download the APK](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.3.apk) | [Add to Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22io.ente.photos.plus%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2FFarisZR%2Fente-Plus%22%2C%22author%22%3A%22FarisZR%22%2C%22name%22%3A%22Ente%20Plus%22%7D) or paste `https://github.com/FarisZR/ente-Plus` into Add app |
 | Linux x86-64 | [Install the signed Flatpak remote and app](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus.flatpakref) | Use your software center or `flatpak update io.github.FarisZR.EntePlus` |
 | Browser | [Download the web image](https://github.com/FarisZR/ente-Plus/releases/latest) | Update the web image on your own host |
 
@@ -24,12 +24,13 @@ flatpak run io.github.FarisZR.EntePlus
 - In **Albums**, open the sort menu and choose **Newest photo**. Choose it again to reverse the order. The key is the newest photo's capture time, so editing an album does not bump it to the top.
 - Turn **Backup RAW photos** off on the first backup screen, before granting photo access. You can change this later in **Settings → Backup → Backup settings**. It skips new automatic RAW uploads. Existing originals stay in Ente and you can still add a RAW file manually.
 - **Settings → Gallery → Hide RAW photos in gallery and albums** filters the photo grids independently of backup. Search, counts and configured album covers remain available.
+- RAW photos carry a small **RAW** label in photo grids, and the People worker recognizes faces in them.
 - Android now prioritizes visible thumbnails, limits concurrent work and drops obsolete loads during fast scrolls. See [scroll measurements and how to repeat them](infra/plus/GALLERY.md).
-- **People** on [Android](infra/immich/ANDROID.md), [desktop and web](infra/immich/WEB.md) can show the same unnamed and named profiles, combine likely duplicates and sync your corrections. Undo a merge to keep two people separate. Native Ente face data remains available and scene search is unchanged.
+- **People** on [Android](infra/immich/ANDROID.md), [desktop and web](infra/immich/WEB.md) show the same profiles, combine likely duplicates and sync your corrections. Select several people to merge or hide them together. Undo a merge to keep two people separate. Native Ente face data remains available and scene search is unchanged.
 
 ## Enhanced People on stock Ente
 
-Keep your existing self-hosted Ente server. For enhanced recognition, run the [private worker](infra/immich/README.md) on a machine you trust, enable machine learning for your Ente account, then pair the worker once. Download the [setup bundle](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.2-setup.tar.gz). The worker makes outbound connections. Your phone, desktop and browser only need access to Ente.
+Keep your existing self-hosted Ente server. For enhanced recognition, run the [private worker](infra/immich/README.md) on a machine you trust, enable machine learning for your Ente account, then pair the worker once. Download the [setup bundle](https://github.com/FarisZR/ente-Plus/releases/latest/download/Ente-Plus-1.3.74-plus.3-setup.tar.gz). The worker makes outbound connections. Your phone, desktop and browser only need access to Ente.
 
 **The worker can read your photos.** Anyone with control over this machine or its backups can access private data. Keep it separate from an untrusted storage server. Installing a client leaves the server and worker unchanged.
 

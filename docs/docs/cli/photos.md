@@ -969,7 +969,7 @@ ente photos immich --library /private/ente-previews \
 
 The directory must start empty and be mounted read-only as `/library` in the dedicated Immich service. A lock binds it to the Ente origin, account and external library. The API key needs `asset.read`, `face.read`, `person.read`, `library.read`, `library.update` and `queue.read`. Use the separate `--face-reader` option only with the restricted `ente_face_reader` PostgreSQL service configured by the Compose stack.
 
-Each pass downloads originals in memory, writes JPEG previews, removes ineligible previews and asks Immich to scan changes. Originals in Ente are never changed. Results appear once Immich finishes processing. A null `people` value indicates pending work. Repeat with `--batch-size 0` to publish a completed batch without importing more photos. `--retry-skipped` retries previews previously skipped for decoding or size limits. Failed downloads retry on the next pass.
+Each pass downloads originals in memory, writes JPEG previews, removes ineligible previews and asks Immich to scan changes. Originals in Ente are never changed. Results appear once Immich finishes processing. A null `people` value indicates pending work. Repeat with `--batch-size 0` to publish a completed batch without importing more photos. RAW files use the picture embedded by the camera, and images that cannot be read use the Ente thumbnail. `--retry-skipped` retries previews previously skipped for decoding or size limits. Failed downloads retry on the next pass.
 
 ### Back up and restore Enhanced People
 

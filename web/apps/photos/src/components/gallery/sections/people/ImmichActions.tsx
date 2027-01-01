@@ -95,9 +95,7 @@ export const PeopleCorrections = ({
                                         />
                                         <ListItemText
                                             sx={{ overflowWrap: "anywhere" }}
-                                            primary={
-                                                name ?? t("unnamed_person")
-                                            }
+                                            primary={name}
                                             secondary={
                                                 "fileID" in undo
                                                     ? file.metadata.title

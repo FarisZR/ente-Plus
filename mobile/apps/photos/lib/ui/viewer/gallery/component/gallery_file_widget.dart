@@ -179,6 +179,7 @@ class _GalleryFileWidgetState extends State<GalleryFileWidget> {
       diskLoadDeferDuration: galleryThumbnailDiskLoadDeferDuration,
       serverLoadDeferDuration: galleryThumbnailServerLoadDeferDuration,
       shouldShowLivePhotoOverlay: true,
+      shouldShowRawLabel: true,
       // Recreate the loader when the effective tier changes, such as when
       // switching between Grid and Justified layouts.
       key: ValueKey((heroTag, effectiveThumbnailSize)),

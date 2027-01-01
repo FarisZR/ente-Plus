@@ -50,6 +50,32 @@ class LivePhotoOverlayIcon extends StatelessWidget {
   }
 }
 
+class RawOverlayLabel extends StatelessWidget {
+  const RawOverlayLabel({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Container(
+        margin: const EdgeInsets.all(4),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: Colors.black.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(4),
+        ),
+        // A format name, the same in every language. Do not let a large font
+        // setting cover the photo.
+        child: Text(
+          "RAW",
+          textScaler: TextScaler.noScaling,
+          style: TextStyles.tiny.copyWith(color: Colors.white),
+        ),
+      ),
+    );
+  }
+}
+
 class VideoOverlayIcon extends StatelessWidget {
   const VideoOverlayIcon({super.key});
 

@@ -255,6 +255,7 @@ class _SharedPhotosGridState extends State<SharedPhotosGrid> {
         shouldShowFavoriteIcon: false,
         shouldShowSyncStatus: false,
         shouldShowLivePhotoOverlay: true,
+        shouldShowRawLabel: true,
         thumbnailSize: thumbnailLargeSize,
         useRequestedThumbnailSizeForLocalCache: true,
       ),

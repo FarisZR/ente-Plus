@@ -38,6 +38,7 @@ class ThumbnailWidget extends StatefulWidget {
   final bool shouldShowSyncStatus;
   final bool showFavForAlbumOnly;
   final bool shouldShowLivePhotoOverlay;
+  final bool shouldShowRawLabel;
   final Duration? diskLoadDeferDuration;
   final Duration? serverLoadDeferDuration;
   final int thumbnailSize;
@@ -63,6 +64,7 @@ class ThumbnailWidget extends StatefulWidget {
     this.rawThumbnail = false,
     this.shouldShowSyncStatus = true,
     this.shouldShowLivePhotoOverlay = false,
+    this.shouldShowRawLabel = false,
     this.showFavForAlbumOnly = false,
     this.shouldShowOwnerAvatar = false,
     this.ownerAvatarType = AvatarType.small,
@@ -256,6 +258,9 @@ class _ThumbnailWidgetState extends State<ThumbnailWidget> {
           widget.shouldShowLivePhotoOverlay &&
           widget.file.isLiveOrMotionPhoto) {
         contentChildren.add(const LivePhotoOverlayIcon());
+      }
+      if (widget.shouldShowRawLabel && widget.file.isRawImage) {
+        contentChildren.add(const RawOverlayLabel());
       }
       if (shouldShowOwnerAvatar) {
         if (!widget.file.isOwner) {

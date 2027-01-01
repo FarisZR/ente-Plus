@@ -196,7 +196,7 @@ const ImmichPersonHeader = ({
         <>
             <PersonHeaderSummary
                 person={person}
-                name={person.name || t("unnamed_person")}
+                name={person.name ?? ""}
                 onNameClick={showName}
             />
             <Stack direction="row" sx={{ alignItems: "center", gap: 2 }}>

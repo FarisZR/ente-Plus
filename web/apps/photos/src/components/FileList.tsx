@@ -51,6 +51,7 @@ import {
     fileDurationString,
 } from "ente-media/file-metadata";
 import { FileType } from "ente-media/file-type";
+import { isRawImageName } from "ente-media/formats";
 import {
     LoadingThumbnail,
     StaticThumbnail,
@@ -1335,6 +1336,12 @@ const FileThumbnail: React.FC<FileThumbnailProps> = ({
                     <VideoDurationOverlay duration={fileDurationString(file)} />
                 )
             )}
+            {file.metadata.fileType == FileType.image &&
+                isRawImageName(file.metadata.title) && (
+                    <FileTypeIndicatorOverlay>
+                        <RawLabel>RAW</RawLabel>
+                    </FileTypeIndicatorOverlay>
+                )}
             {selected && <SelectedOverlay />}
             {shouldShowAvatar(file, user) && (
                 <AvatarOverlay>
@@ -1519,6 +1526,16 @@ const FileTypeIndicatorOverlay = styled(Overlay)`
         rgba(0 0 0 / 0.05) 30%,
         transparent 50%
     );
+`;
+
+// The checkbox takes the top left corner, so use the one for file types.
+const RawLabel = styled("span")`
+    padding: 0 4px;
+    border-radius: 4px;
+    background: rgba(0 0 0 / 0.5);
+    font-size: 10px;
+    font-weight: 500;
+    line-height: 14px;
 `;
 
 const InSelectRangeOverlay = styled(Overlay)(

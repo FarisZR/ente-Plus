@@ -29,7 +29,7 @@ infra/plus/load-images worker
 infra/plus/load-images web
 ```
 
-This creates local tags such as `ente-plus/web:1.3.74-plus.2` and `ente-plus/worker:1.3.74-plus.2`. The loader starts no services. Use your normal Ente configuration. The web image expects `ENTE_API_ORIGIN` to point to Museum. The [worker guide](../immich/README.md) explains the separate trusted stack. Never send private credentials to a release builder.
+This creates local tags such as `ente-plus/web:1.3.74-plus.3` and `ente-plus/worker:1.3.74-plus.3`. The loader starts no services. Use your normal Ente configuration. The web image expects `ENTE_API_ORIGIN` to point to Museum. The [worker guide](../immich/README.md) explains the separate trusted stack. Never send private credentials to a release builder.
 
 ## Build from a clean checkout
 

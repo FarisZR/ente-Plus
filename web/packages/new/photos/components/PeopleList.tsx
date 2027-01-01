@@ -149,7 +149,7 @@ export const FilePeopleList: React.FC<FilePeopleListProps> = ({
                     <Typography variant="small" sx={{ color: "text.muted" }}>
                         {person.type == "cgroup" && person.isHidden
                             ? `(${t("ignored")})`
-                            : (person.name ?? t("unnamed_person"))}
+                            : person.name}
                     </Typography>
                 </ManuallyAssignedPersonButton>
             ))}

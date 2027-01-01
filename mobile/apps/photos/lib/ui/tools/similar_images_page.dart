@@ -848,6 +848,7 @@ class _SimilarImagesPageState extends State<SimilarImagesPage> {
                               serverLoadDeferDuration:
                                   galleryThumbnailServerLoadDeferDuration,
                               shouldShowLivePhotoOverlay: true,
+                              shouldShowRawLabel: true,
                               key: Key("similar_images_" + file.tag),
                             ),
                             if (isSelected)
