@@ -409,7 +409,7 @@ test("does not skip a timestamp that saturates the Museum page size cap", async 
     expect(shown(store)).toBeUndefined();
 });
 
-test("a library without people can still be searched by what photos show", async () => {
+test("matching a search with scenes does not depend on people", async () => {
     const vectors = new Int8Array(2 * 511);
     vectors[0] = vectors[511 + 1] = 127;
     const search = Float32Array.from({ length: 511 }, (_, i) => (i ? 0 : 1));

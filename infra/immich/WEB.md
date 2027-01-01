@@ -26,7 +26,7 @@ Photos leaves named or ignored profiles in place. It also keeps a profile in pla
 Typed search uses the worker's [much larger model](RECOGNITION.md#scene-recognition). Understanding what you typed needs the text half of that model (450 MB).
 
 - The desktop app downloads it once in the background. It uses Ente's own model until then, and while the worker knows fewer than 90% of the photos the app has indexed itself.
-- A browser downloads it with the first search and keeps it. Later searches take one to five seconds, and other results appear right away. Phones and connections in data saver mode skip this. The [web image](../plus/README.md#verify-and-load-a-release) contains the files.
+- A browser downloads it with the first search and keeps it. This starts once the worker has published at least one person, like everything else a browser shows from it. Later searches take one to five seconds, and other results appear right away. Phones and connections in data saver mode skip this. The [web image](../plus/README.md#verify-and-load-a-release) contains the files.
 
 ## Recognition on the desktop
 
