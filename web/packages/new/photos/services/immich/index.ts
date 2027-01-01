@@ -161,9 +161,10 @@ const enough = 0.9;
 export const hasScenes = () => store.scenes.size > 0;
 
 const hasEnoughScenes = async () => {
-    const files = store.view?.files;
-    if (!files || !store.scenes.size) return false;
+    if (!store.scenes.size) return false;
     if (!isDesktop) return true;
+    const files = store.view?.files;
+    if (!files) return false;
     const native = (await savedIndexedFileIDs()).filter((id) => files.has(id));
     const known = [...store.scenes.values()]
         .flatMap(({ fileIDs }) => fileIDs)

@@ -6,6 +6,7 @@ import {
     generateKey,
 } from "ente-base/crypto";
 import type { EnteFile } from "ente-media/file";
+import * as recognizer from "ente-new/photos/services/immich";
 import { ImmichStore } from "ente-new/photos/services/immich/store";
 import { gzip } from "ente-new/photos/utils/gzip";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
@@ -406,4 +407,16 @@ test("does not skip a timestamp that saturates the Museum page size cap", async 
     await expect(store.pull()).rejects.toThrow("same timestamp");
     expect(kv.has("entity/person/ente-plus.people/2/cursor")).toBe(false);
     expect(shown(store)).toBeUndefined();
+});
+
+test("a library without people can still be searched by what photos show", async () => {
+    const vectors = new Int8Array(2 * 511);
+    vectors[0] = vectors[511 + 1] = 127;
+    const search = Float32Array.from({ length: 511 }, (_, i) => (i ? 0 : 1));
+    const matches = () =>
+        recognizer.sceneMatches("sunset", () => Promise.resolve(search));
+    expect(await matches()).toBeUndefined();
+    recognizer.store.scenes = new Map([["id", { fileIDs: [1, 2], vectors }]]);
+    expect(recognizer.isActive()).toBe(false);
+    expect(await matches()).toEqual(new Map([[1, 1]]));
 });
